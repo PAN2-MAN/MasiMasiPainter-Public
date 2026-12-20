@@ -36,16 +36,18 @@ const release=JSON.parse(readFileSync(join(env.RUNNER_TEMP,'godot-release.json')
 assert.equal(release.tag_name,tag)
 function download(name){
   const asset=release.assets.find(a=>a.name===name)
+  assert.ok(asset,'Missing Godot release asset: '+name)
   assert.match(asset.digest,/^sha256:[a-f0-9]{64}$/)
   const path=join(out,name)
   run('curl','-fsSL','--retry','3','https://github.com/'+repo+'/releases/download/'+tag+'/'+name,'-o',path)
   const hash=get('shasum','-a','256',path).split(' ')[0]
   assert.equal('sha256:'+hash,asset.digest)
+  if(name.endsWith('.zip'))assert.equal(hash,'71418f020fb7e90fdf87c8ff5c2dc9c260b650bde52fada4ba55d191cb9e6f22')
   if(name.endsWith('.tpz'))assert.equal(hash,'f2c760514f465d963bd50a213e3f13c8eac1dd225cd2ed1985f854e80ff79cfd')
   console.log(name,hash)
   return path
 }
-run('ditto','-x','-k',download('Godot_v4.8-stable_mono_macos.universal.zip'),out)
+run('ditto','-x','-k',download('Godot_v4.8-stable_mono_macos.arm64.zip'),out)
 const engine=join(out,'Godot_mono.app/Contents/MacOS/Godot')
 const version=get(engine,'--headless','--version')
 console.log(engine,version)
