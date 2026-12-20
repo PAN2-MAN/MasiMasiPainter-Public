@@ -10,3 +10,4 @@ project/assembly_name="MasiMasiPainter"
 
 [rendering]
 renderer/rendering_method="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
