@@ -1,0 +1,40 @@
+name: MMP iPad
+on:
+  workflow_dispatch:
+    inputs:
+      ipa:
+        description: Build and upload unsigned IPA after environment checks
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mmp-ipad
+  cancel-in-progress: false
+jobs:
+  ipad:
+    if: github.event.repository.private == false && github.ref_name == github.event.repository.default_branch
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - run: node test/MmpIOS/ipad.mjs
+        env:
+          BUILD_IPA: ${{ inputs.ipa }}
+      - if: inputs.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: MMP-unsigned
+          path: ${{ runner.temp }}/mmp-ios/MMP.ipa
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
