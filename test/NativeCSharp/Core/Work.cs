@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+namespace MasiMasiPainter.Core;
+
+public sealed partial class Paper
+{
+    public static void SaveWork(Stream stream,IReadOnlyList<Paper> layers,int selected)
+    {
+        using var zip=new GZipStream(stream,CompressionLevel.Fastest,true);
+        using var w=new BinaryWriter(zip);
+        w.Write("MMP");w.Write(7);w.Write(layers[0].Width);w.Write(layers[0].Height);w.Write(layers.Count);w.Write(selected);
+        foreach(var l in layers)
+        {
+            w.Write(l.IsVector);w.Write(l.Name);w.Write(l.Visible);w.Write(l.Locked);w.Write(l.LayerOpacity);
+            w.Write(l.IsFolder);w.Write(l.GroupId.ToByteArray());w.Write(l.FolderId.HasValue);
+            if(l.FolderId.HasValue)w.Write(l.FolderId.Value.ToByteArray());
+            w.Write((int)l.BlendMode);
+            if(l.IsVector)
+            {
+                w.Write(l.Shapes.Count);
+                foreach(var s in l.Shapes)
+                {
+                    var t=s.Style;
+                    w.Write(s.Id.ToByteArray());w.Write(t.Color);w.Write(t.Alpha);w.Write((int)t.Tip);w.Write(t.Width);w.Write(t.Angle);
+                    if(t.Tip==Tip.MediRound){
+                        w.Write(t.Pen.MinimumPercent);w.Write(t.Pen.PressureAlpha);w.Write(t.Pen.Ooze);
+                        w.Write(t.Pen.Lines);w.Write(t.Pen.Spacing);
+                    }
+                    if(t.Tip==Tip.FixedSquare){w.Write(t.SquareSpacing);w.Write(t.SquarePressureAlpha);}
+                    w.Write(s.Rings.Count);foreach(int n in s.Rings)w.Write(n);
+                    w.Write(s.Nodes?.Count??0);
+                    w.Write(s.BezierClosed);
+                    if(s.Nodes!=null)foreach(var n in s.Nodes){
+                        w.Write(n.Position.X);w.Write(n.Position.Y);w.Write(n.In.X);w.Write(n.In.Y);
+                        w.Write(n.Out.X);w.Write(n.Out.Y);w.Write(n.Smooth);
+                    }
+                    w.Write(s.Points.Count);
+                    foreach(var p in s.Points){w.Write(p.X);w.Write(p.Y);w.Write(p.Radius);w.Write(p.Pressure);}
+                }
+                continue;
+            }
+            w.Write(l.Pixels.Count);
+            foreach(var (k,data) in l.Pixels){w.Write(k.x);w.Write(k.y);w.Write(MemoryMarshal.AsBytes(data.AsSpan()));}
+            w.Write(l.Paths.Count);
+            foreach(var path in l.Paths)
+            {
+                w.Write(path.Count);
+                for(int i=0;i<path.Count;i++){w.Write(path[i].X);w.Write(path[i].Y);w.Write(path.Radius(i));}
+            }
+        }
+        w.Write(0x454e44);
+    }
+
+    public static (List<Paper> layers,int selected) LoadWork(Stream stream)=>LoadWork(stream,out _);
+    internal static (List<Paper> layers,int selected) LoadWork(Stream stream,out int version)
+    {
+        using var zip=new GZipStream(stream,CompressionMode.Decompress,true);
+        using var r=new BinaryReader(zip);
+        int Count(int max=1000000){int n=r.ReadInt32();return (uint)n<=max?n:throw new InvalidDataException();}
+        float Number(float limit=100000){float n=r.ReadSingle();return Math.Abs(n)<=limit?n:throw new InvalidDataException();}
+        string magic=r.ReadString();version=r.ReadInt32();
+        if(magic!="MMP" || version<1 || version>7)throw new InvalidDataException("未対応の作品形式");
+        int width=r.ReadInt32(),height=version>=7?r.ReadInt32():width;
+        if(width<1 || height<1 || width>Limit || height>Limit || version<7 && width!=Size)throw new InvalidDataException("未対応のキャンバスサイズ");
+        int count=Count(1024),selected=Count(count-1);
+        var result=new List<Paper>();
+        for(int i=0;i<count;i++)
+        {
+            var l=new Paper(r.ReadBoolean(),width,height){Name=r.ReadString(),Visible=r.ReadBoolean(),Locked=r.ReadBoolean(),LayerOpacity=Number(1)};
+            if(version>=4){
+                l.IsFolder=r.ReadBoolean();l.GroupId=new Guid(r.ReadBytes(16));
+                if(r.ReadBoolean())l.FolderId=new Guid(r.ReadBytes(16));
+                l.BlendMode=(LayerBlend)Count(2);
+            }
+            result.Add(l);
+            if(l.IsVector)
+            {
+                int objects=Count();
+                for(int j=0;j<objects;j++)
+                {
+                    var id=new Guid(r.ReadBytes(16));
+                    var t=new InkStyle(r.ReadUInt32(),r.ReadByte(),(Tip)Count(version>=6?(int)Tip.FixedSquare:version>=5?(int)Tip.MediRound:(int)Tip.MarkerPressure),Number(),Number());
+                    if(t.Tip==Tip.MediRound){
+                        var pen=new RoundPenSettings(Number(100),r.ReadBoolean(),Count(5),Count(5),Number(500));
+                        if(pen.MinimumPercent<0 || pen.Spacing<0)throw new InvalidDataException();
+                        t=t with {Pen=pen};
+                    }
+                    if(t.Tip==Tip.FixedSquare){
+                        float spacing=Number(300);if(spacing<5)throw new InvalidDataException();
+                        t=t with {SquareSpacing=spacing,SquarePressureAlpha=r.ReadBoolean()};
+                    }
+                    var rings=new int[Count()];for(int k=0;k<rings.Length;k++)rings[k]=Count();
+                    var nodes=new BezierNode[version>=2?Count():0];
+                    bool closed=version>=3 && r.ReadBoolean();
+                    for(int k=0;k<nodes.Length;k++)nodes[k]=new(new(Number(),Number()),new(Number(),Number()),new(Number(),Number()),r.ReadBoolean());
+                    var pts=new InkPoint[Count()];
+                    for(int k=0;k<pts.Length;k++)
+                    {
+                        pts[k]=new(Number(),Number(),Number(),Number());
+                        if(pts[k].Radius<0 || (! (rings.Length>0) && pts[k].Radius==0))throw new InvalidDataException();
+                    }
+                    l.shapes.Add(new VectorShape(t,pts,rings,id){Nodes=nodes.Length>0?Array.AsReadOnly(nodes):null,BezierClosed=closed});
+                }
+                l.Rebuild();continue;
+            }
+            int last=(Limit-1)/Tile,tiles=Count((last+1)*(last+1));
+            for(int j=0;j<tiles;j++)
+            {
+                var key=(Count(last),Count(last));var data=new uint[Tile*Tile];
+                zip.ReadExactly(MemoryMarshal.AsBytes(data.AsSpan()));l.Pixels.Add(key,data);l.Dirty.Add(key);
+            }
+            int paths=Count();
+            for(int j=0;j<paths;j++)
+            {
+                var path=new InkPath();int n=Count();
+                for(int k=0;k<n;k++){path.Add(new(Number(),Number()));path.Radii.Add(Number());}
+                l.Paths.Add(path);
+            }
+        }
+        if(r.ReadInt32()!=0x454e44 || zip.ReadByte()!=-1)throw new InvalidDataException();
+        return (result,selected);
+    }
+
+    public static byte[] FlattenWhite(IEnumerable<Paper> layers)
+    {
+        var flat=Flatten(layers);
+        int width=flat.Width,height=flat.Height;
+        var data=new byte[width*height*4];Array.Fill(data,(byte)255);
+        foreach(var (key,pixels) in flat.Pixels)
+        for(int y=0;y<Tile && key.y*Tile+y<height;y++)
+        for(int x=0;x<Tile && key.x*Tile+x<width;x++){
+            uint c=Composite(0xffffffff,pixels[y*Tile+x],1,LayerBlend.Normal);
+            int index=((key.y*Tile+y)*width+key.x*Tile+x)*4;
+            for(int k=0;k<4;k++)data[index+k]=(byte)(c>>(8*k));
+        }
+        return data;
+    }
+}
+
+
+
+

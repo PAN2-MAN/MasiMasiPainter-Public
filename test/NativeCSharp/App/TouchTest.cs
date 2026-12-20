@@ -1,0 +1,64 @@
+using Godot;
+using MasiMasiPainter.Core;
+namespace MasiMasiPainter.App;
+
+public partial class Main
+{
+    private void TestTouch()
+    {
+        SetAnchorsPreset(LayoutPreset.TopLeft);
+        Size=new Vector2(1152,648);LayoutStudio();
+        var c=View.GetCenter();
+        void Touch(int id,bool state,Vector2 pos,ulong at)=>Contact(new InputEventScreenTouch{Index=id,Pressed=state,Position=pos},at);
+        void Slide(int id,Vector2 pos,float atPressure=.5f)=>Drag(new InputEventScreenDrag{Index=id,Position=pos,Pressure=atPressure});
+        Touch(0,true,c,0);Touch(0,false,c,60);
+        Touch(0,true,c,180);Touch(0,false,c,200);
+        bool ok=bucket && !waiting && analysis==null && paper.Pixels.Count==0;
+        bucket=false;
+        Touch(0,true,c,300);Touch(1,true,c+new Vector2(100,0),310);
+        Slide(1,c+new Vector2(150,0),.5f);
+        Touch(1,false,c,340);Touch(0,false,c,360);
+        ok &= zoom>1 && paper.Pixels.Count==0;
+        Touch(0,true,c,400);Slide(0,c+new Vector2(40,0));Touch(0,false,c,450);
+        ok &= paper.At(2500,2500)!=0 && paper.At(2500,2505)==0;
+        History(false);
+        paper.Begin(0,255);
+        for(int i=-1;i<=1;i+=2)
+        {
+            paper.Line(2400,2500+i*100,2,2600,2500+i*100,2,Tip.Round);
+            paper.Line(2500+i*100,2400,2,2500+i*100,2600,2,Tip.Round);
+        }
+        paper.End();
+        Touch(0,true,c,700);Touch(0,false,c,760);
+        ok &= waiting && paper.At(2500,2500)==0;
+        ok &= analysis!=null;
+        if(analysis==null)ok=false;
+        ConfirmTap();FinishConfirmed();
+        ok &= paper.At(2500,2500)!=0 && paper.At(2700,2500)==0;
+                
+        Touch(1,true,c,1000);Slide(1,c+new Vector2(18,0));
+        Touch(2,true,c+new Vector2(30,30),1010);
+        ok &= ignored.Contains(2) && active==1;
+        Slide(1,c+new Vector2(45,0));Touch(1,false,c,1020);Touch(2,false,c,1050);
+        ok &= !waiting && active<0 && ignored.Count==0;
+        Touch(1,true,c,1100);Touch(1,false,c,1150);
+        ok &= !waiting;
+        early.ButtonPressed=false;
+        Touch(0,true,c,1400);Touch(0,false,c,1450);
+        ok &= waiting && analysis==null;
+        CancelTap();
+        GD.Print("V10 touch: ",ok);
+        if(System.Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--save-test"))
+        {
+            RenderingServer.ForceDraw();
+            SaveTimes();
+            GD.Print(status.Text);
+            ok &= timings.Count==1 && status.Text.Contains("件保存");
+        }
+        GetTree().Quit(ok?0:1);
+    }
+}
+
+
+
+
