@@ -32,7 +32,8 @@ const ios=readdirSync(packs).filter(x=>x.startsWith('Microsoft.iOS.Sdk.net10.0')
 console.log(ios,'27.2.10029')
 assert.ok(ios.length)
 const repo='godotengine/godot-builds', tag='4.8-stable'
-const release=JSON.parse(get('curl','-fsSL','https://api.github.com/repos/'+repo+'/releases/tags/'+tag))
+const release=JSON.parse(readFileSync(join(env.RUNNER_TEMP,'godot-release.json'),'utf8'))
+assert.equal(release.tag_name,tag)
 function download(name){
   const asset=release.assets.find(a=>a.name===name)
   assert.match(asset.digest,/^sha256:[a-f0-9]{64}$/)
