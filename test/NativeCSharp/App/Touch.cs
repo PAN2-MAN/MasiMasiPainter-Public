@@ -48,7 +48,7 @@ public partial class Main
         ulong now=Time.GetTicksMsec(); ApplyReady();PollCorrection(now);
         if(drawing && (tip is Tip.Airbrush or Tip.GrainAir) && now-lastAirMotion>=100 && now-lastAirHold>=33){
             using var trace=diagnostics?.Use(strokeOp);
-            Stroke(last,lastRadius,lastAirPressure);lastAirHold=now;
+            Stroke(last,lastRadius,lastAirPressure,hold:true);lastAirHold=now;
         }
         if(waiting && !second && now-release>=Double)ConfirmTap();
         PollFingerPicker(now);
@@ -240,10 +240,11 @@ public partial class Main
             contacts[d.Index]=d.Position;GetViewport().SetInputAsHandled();
             PreviewFingerColor(d.Position);return;
         }
-        if(PenSignal(d) && penId<0 && !gesture && (members==1 || (palm.ButtonPressed && (d.PenInverted || d.Tilt.LengthSquared()>.0001f))))
+        if(PenSignal(d) && penId<0 && (!gesture || (active==d.Index && members==1 && drawing)) && (members==1 || (palm.ButtonPressed && (d.PenInverted || d.Tilt.LengthSquared()>.0001f))))
         {
             CancelTap("pen_signal");
             penId=d.Index;
+            diagnostics?.Write("pen_identified",0,gesture?"during_stroke":"before_stroke");
             foreach(int id in contacts.Keys)if(id!=penId)ignored.Add(id);
             foreach(int id in ignored){contacts.Remove(id);origins.Remove(id);}
             first=origins[penId];members=1;invalid=false;

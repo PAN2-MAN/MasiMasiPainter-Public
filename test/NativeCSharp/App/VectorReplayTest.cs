@@ -59,7 +59,7 @@ public partial class Main
                 var missing=new RasterReplay(zip);
                 while(reader.ReadLine() is string row){
                     replay.Read(row);
-                    altered.Read(row.Contains("vector_commit_v1")?row.Replace(":8:",":7:"):row);
+                    altered.Read(row.Contains("vector_commit_v1")?System.Text.RegularExpressions.Regex.Replace(row,@"(?<=[a-f0-9]{32}):\d+:",":0:"):row);
                     missing.Read(row.Replace("vector_commit_v1","removed"));
                     if(replay.Problem!="")throw new Exception(replay.Problem+" "+row[..Math.Min(row.Length,190)]);
                 }

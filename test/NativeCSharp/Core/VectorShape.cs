@@ -3,7 +3,9 @@ using System.Collections.Generic;
 
 namespace MasiMasiPainter.Core;
 
-public readonly record struct InkPoint(float X,float Y,float Radius,float Pressure);
+public readonly record struct InkPoint(float X,float Y,float Radius,float Pressure){
+    public int SampleClock {get;init;}
+}
 public readonly record struct RoundPenSettings(float MinimumPercent,bool PressureAlpha,int Ooze,int Lines,float Spacing);
 public readonly record struct InkStyle(uint Color,byte Alpha,Tip Tip,float Width,float Angle,RoundPenSettings Pen=default,float SquareSpacing=25,bool SquarePressureAlpha=false);
 
@@ -79,7 +81,7 @@ public sealed partial class Paper
     private void PaintPoint(InkPoint p)
     {
         var path=Paths[^1];
-        if(roundPen!=null)roundPen.Add(p.X,p.Y,p.Pressure);
+        if(roundPen!=null)roundPen.Add(p.X,p.Y,p.Pressure,p.SampleClock);
         else if(path.Count==0)
         {
             if(sampler!=null)sampler.Start(p.X,p.Y,p.Radius,p.Pressure);

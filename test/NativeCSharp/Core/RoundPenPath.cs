@@ -13,7 +13,7 @@ public sealed class RoundPenPath(Paper paper,float width,RoundPenSettings settin
     }
     private static float Pressure(float p)=>p>0?Math.Clamp(p,0,1):1;
     private void Stamp(float px,float py,float force,float nx,float ny){
-        ema=force*.5f+ema*.5f;
+        StampCount++;ema=force*.5f+ema*.5f;
         float low=width*Math.Clamp(settings.MinimumPercent,0,100)/100;
         float radius=Math.Max(.5f,(low+(width-low)*ema)*.5f);
         bool ooze=settings.Ooze>0;
@@ -28,7 +28,10 @@ public sealed class RoundPenPath(Paper paper,float width,RoundPenSettings settin
             }
         }finally{if(settings.PressureAlpha)paper.StampPressure(1);}
     }
-    public void Add(float px,float py,float force){
+    // Zero keeps legacy distance sampling for existing vectors and recordings.
+    private float phase;
+    internal int StampCount {get;private set;}
+    public void Add(float px,float py,float force,int clock=0){
         float p=Pressure(force);
         if(!started){
             started=true;x=px;y=py;pressure=p;remaining=Interval;return;
@@ -38,6 +41,18 @@ public sealed class RoundPenPath(Paper paper,float width,RoundPenSettings settin
         float nx=-dy/len,ny=dx/len;
         // The first sample uses the first segment's direction for the parallel lines.
         if(ema==0){Stamp(x,y,pressure,nx,ny);}
+        if(clock>0){
+            float elapsed=Math.Clamp(clock-1,0,250000)/1000000f;
+            float stride=Math.Clamp(len*(1+settings.Ooze)/Math.Max(.001f,720*elapsed),
+                Math.Max(.25f,width*.05f),Math.Max(.5f,width*.35f));
+            float units=len/stride;
+            for(float u=1-phase;u<=units;u++){
+                float t=u/units;
+                Stamp(x+dx*t,y+dy*t,pressure+(p-pressure)*t,nx,ny);
+            }
+            phase=(phase+units)%1;
+            x=px;y=py;pressure=p;return;
+        }
         while(remaining<=len){
             float t=remaining/len;
             Stamp(x+dx*t,y+dy*t,pressure+(p-pressure)*t,nx,ny);

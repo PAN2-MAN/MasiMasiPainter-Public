@@ -15,6 +15,8 @@ public partial class Main
     private Action? pendingSwitch;
     private bool sessionActive;
     private bool homeVisible=>home?.Visible==true;
+    private int homeGeneration;
+    private readonly System.Collections.Generic.Dictionary<string,(long stamp,ImageTexture icon)> homeIcons=new();
 
     private void BuildHome()
     {
@@ -26,16 +28,17 @@ public partial class Main
         var box=Put(panel,new VBoxContainer());
         box.AddThemeConstantOverride("separation",10);
         Put(box,new Label{Text="MMP  作品一覧",HorizontalAlignment=HorizontalAlignment.Center});
-        var row=Put(box,new HBoxContainer());
+        var row=Put(box,new GridContainer{Columns=2});
         Put(row,new Label{Text="幅（px）"});
-        homeWidth=Put(row,new SpinBox{MinValue=1,MaxValue=Paper.Limit,Step=1,Value=3638});
+        homeWidth=Put(row,new SpinBox{MinValue=1,MaxValue=Paper.Limit,Step=1,Value=3638,CustomMinimumSize=new(145,40)});
         Put(row,new Label{Text="高さ（px）"});
-        homeHeight=Put(row,new SpinBox{MinValue=1,MaxValue=Paper.Limit,Step=1,Value=5102});
+        homeHeight=Put(row,new SpinBox{MinValue=1,MaxValue=Paper.Limit,Step=1,Value=5102,CustomMinimumSize=new(145,40)});
         homeTitle=Put(box,new Label());
         Btn(box,"新規作成",()=>ConfirmSwitch(()=>NewCanvas((int)homeWidth.Value,(int)homeHeight.Value)),40);
         resume=Btn(box,"描画に戻る",()=>{home!.Hide();},36);
         Put(box,new Label{Text="保存済み作品  ·  タップして開く"});
-        homeWorks=Put(box,new ItemList{CustomMinimumSize=new(410,240),SelectMode=ItemList.SelectModeEnum.Single});
+        homeWorks=Put(box,new ItemList{CustomMinimumSize=new(410,240),SelectMode=ItemList.SelectModeEnum.Single,
+            MaxColumns=3,IconMode=ItemList.IconModeEnum.Top,FixedIconSize=new(112,112),FixedColumnWidth=130});
         homeWorks.ItemClicked+=(index,_,button)=>{
             if(button==(long)MouseButton.Left && index>=0 && index<files.Length){
                 string path=files[index];ConfirmSwitch(()=>WorkAction(()=>{OpenWork(path);sessionActive=true;home.Hide();}));
@@ -60,9 +63,32 @@ public partial class Main
         WorkAction(ListWorks);
         homeWorks!.Clear();
         foreach(string file in files)homeWorks.AddItem(Path.GetFileNameWithoutExtension(file));
+        LoadHomeIcons(++homeGeneration,(string[])files.Clone());
         homeTitle!.Text="新規作品名（自動）  "+WorkNames.New(WorkFolder,LogFolder,DateTimeOffset.Now);
         resume!.Visible=sessionActive;
         home.Show();home.MoveToFront();
+    }
+    private async void LoadHomeIcons(int generation,string[] paths)
+    {
+        for(int i=0;i<paths.Length;i++){
+            string path=paths[i];
+            try{
+                long stamp=File.GetLastWriteTimeUtc(path).Ticks;
+                if(!homeIcons.TryGetValue(path,out var cached)||cached.stamp!=stamp){
+                    var thumbnail=await System.Threading.Tasks.Task.Run(()=>{
+                        using var stream=File.OpenRead(path);
+                        var work=Paper.LoadWork(stream);
+                        return Paper.Flatten(Paper.RenderStack(work.layers));
+                    });
+                    if(generation!=homeGeneration||!GodotObject.IsInstanceValid(this))return;
+                    cached=(stamp,MakeIcon(thumbnail));homeIcons[path]=cached;
+                }
+                if(generation!=homeGeneration)return;
+                homeWorks!.SetItemIcon(i,cached.icon);
+            }catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException){
+                diagnostics?.Error("work_thumbnail",ex);
+            }
+        }
     }
     private void NewCanvas(int width,int height)
     {

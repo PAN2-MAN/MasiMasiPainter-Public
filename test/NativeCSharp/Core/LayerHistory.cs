@@ -40,7 +40,7 @@ internal static class LayerHistory
                 if(l.Unmasked is {} clean)cost+=clean.Pixels.Count*(Paper.Tile*Paper.Tile*4L+96);
                 if(l.Original is {} original)cost+=original.Pixels.Count*(Paper.Tile*Paper.Tile*4L+96)+(l.HiddenPixels?.LongLength??0)+((l.Width*l.Height+7)/8);
                 foreach(var path in l.Paths)cost+=96+path.Count*12L;
-                foreach(var shape in l.Shapes)cost+=160+shape.Points.Count*16L;
+                foreach(var shape in l.Shapes)cost+=160+shape.Points.Count*20L;
             }
             journal.Record(null,cost,forward=>Restore(layers,forward?next:old,forward?to:from,select));
         }

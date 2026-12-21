@@ -64,7 +64,7 @@ public partial class Main
         var watch=System.Diagnostics.Stopwatch.StartNew();
         diagnostics?.Write("brush_preferences_save",0,"start");
         try{
-            brushValues[activePreset]=(spin.Value,alpha.Value,pressure.ButtonPressed);
+            brushValues[activePreset]=tip==Tip.Eraser?beforeEraser:(spin.Value,alpha.Value,pressure.ButtonPressed);
             Directory.CreateDirectory(DataPath("設定"));
             var path=BrushFile;
             using(var output=new BinaryWriter(File.Create(path+".tmp"))){

@@ -48,6 +48,25 @@ public partial class Main
         Touch(0,true,c,1400);Touch(0,false,c,1450);
         ok &= waiting && analysis==null;
         CancelTap();
+        testFolder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"R34",System.Guid.NewGuid().ToString("N"));
+        StartLog();
+        tip=Tip.Marker;spin.Value=37;alpha.Value=62;
+        tip=Tip.Eraser;spin.Value=24;alpha.Value=88;
+        tip=Tip.Marker;
+        ok &= spin.Value==37 && alpha.Value==62 && markerPressure.Visible && !pressure.Visible;
+        foreach(var kind in new[]{Tip.Airbrush,Tip.Eraser}){
+            tip=kind;
+            if(kind==Tip.Eraser)ok &= spin.Value==24 && alpha.Value==88 && pressure.Visible;
+            Touch(0,true,c,2000);
+            Slide(0,c+new Vector2(20,0),1);
+            Slide(0,c+new Vector2(25,0),.7f);
+            Touch(1,true,c+new Vector2(40,30),2020);
+            Slide(0,c+new Vector2(50,0),1);
+            ok &= active==0 && drawing && penId==0 && ignored.Contains(1);
+            Touch(1,false,c,2040);Touch(0,false,c,2050);
+        }
+        EndLog();
+        GD.Print("R34 logs ",testFolder);
         GD.Print("V10 touch: ",ok);
         if(System.Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--save-test"))
         {

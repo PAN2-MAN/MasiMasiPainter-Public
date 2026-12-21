@@ -69,6 +69,9 @@ run('xcodebuild','-project','MMP.xcodeproj','-scheme','MMP','-configuration','Re
 const bundle='Payload/MMP.app',bin=bundle+'/MMP',plist=bundle+'/Info.plist'
 mkdirSync('Payload')
 run('ditto','Derived/Build/Products/Release-iphoneos/MMP.app',bundle)
+assert.equal(get('plutil','-extract','UIRequiresFullScreen','raw',plist),'true')
+const orientations=JSON.parse(get('plutil','-extract','UISupportedInterfaceOrientations~ipad','json','-o','-',plist))
+assert.deepEqual(orientations,['UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight'])
 assert.ok(existsSync(bundle+'/MMP.pck'))
 run('lipo',bin,'-verify_arch','arm64')
 run('plutil','-lint',plist)

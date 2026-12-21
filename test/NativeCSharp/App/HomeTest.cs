@@ -6,11 +6,19 @@ namespace MasiMasiPainter.App;
 
 public partial class Main
 {
-    private void TestHome()
+    private async void TestHome()
     {
         try{
             testFolder=Path.Combine(Path.GetTempPath(),BuildId,Guid.NewGuid().ToString("N"));
             BuildHome();ShowHome();
+            await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+            await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+            foreach(var field in new[]{homeWidth,homeHeight}){
+                var edit=field.GetLineEdit();
+                var required=edit.GetThemeFont("font").GetStringSize("8888",fontSize:edit.GetThemeFontSize("font")).X;
+                if(!edit.IsVisibleInTree() || edit.Size.X<required+16 || !edit.Text.Contains(((int)field.Value).ToString()))
+                    throw new Exception($"size field {edit.Size} {edit.Text}");
+            }
             if(homeWidth.Value!=3638 || homeHeight.Value!=5102)throw new Exception("defaults");
             NewCanvas(3638,5102);
             paper.Begin(0xff0000ff,255);paper.Line(3600,5099,3,3600,5099,3,Tip.Round);paper.End();
@@ -26,6 +34,9 @@ public partial class Main
             if(small.FillConnected(512,712,0xff0000ff,255)!=513*713 || small.At(512,712)==0)
                 throw new Exception("fill bounds");
             ShowHome();if(files.Length!=1 || homeWorks!.ItemCount!=1)throw new Exception("list");
+            for(int i=0;i<180 && homeWorks.GetItemIcon(0)==null;i++)
+                await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
+            if(homeWorks.GetItemIcon(0)==null)throw new Exception("missing thumbnail");
             OpenWork(path);
             if(paper.Height!=5102 || paper.At(3600,5099)==0)throw new Exception("open");
             EndLog();GD.Print("MMP home PASS");GetTree().Quit();

@@ -83,6 +83,12 @@ public partial class Main
     }
     public override void _Ready()
     {
+        // Keep controls usable in iPad points on Retina displays.
+        if(OS.GetName()=="iOS"){
+            var window=GetWindow();
+            window.ContentScaleMode=Window.ContentScaleModeEnum.Disabled;
+            window.ContentScaleFactor=Math.Clamp(window.Size.X/1024f,1f,2f);
+        }
         journal.Changed+=OnEdit;
         AppDomain.CurrentDomain.UnhandledException+=OnFatal;
         Input.UseAccumulatedInput=false;
@@ -212,6 +218,8 @@ public partial class Main
         void SelectBrush(Tip kind,string label,bool activate){
             if(paper.IsVector&&!Shared(kind)){Result("rejected","raster_only");return;}
             if(activate){CancelTap();Finish();ClearLasso();ClearSelection();pickingColor=bucket=false;}
+            bool keepEraser=!activate&&tip==Tip.Eraser;
+            if(tip==Tip.Eraser)tip=brush;
             if(activePreset!=label){
                 values[activePreset]=(spin.Value,alpha.Value,pressure.ButtonPressed);
                 if(values.TryGetValue(label,out var saved)){
@@ -228,6 +236,7 @@ public partial class Main
             if(kind is Tip.Airbrush or Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker)SwitchMedia(kind);
             if(kind==Tip.Rainbow)rainbowBoth.SetPressedNoSignal(label==presets[8].label);
             angle.Visible=markerPressure.Visible=kind==Tip.Marker;pressure.Visible=kind!=Tip.Marker;
+            if(keepEraser)tip=Tip.Eraser;
             foreach(var pair in choices)pair.Value.SetPressedNoSignal(pair.Key==label);
             diagnostics?.Write("brush_choice",0,FormattableString.Invariant($"kind={(int)kind} size={spin.Value} alpha={alpha.Value} pressure={pressure.ButtonPressed} both={rainbowBoth.ButtonPressed}"));
         }

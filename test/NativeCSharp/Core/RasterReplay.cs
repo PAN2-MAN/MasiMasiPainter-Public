@@ -128,7 +128,7 @@ public sealed partial class RasterReplay
                 if(k!=8)continue;
                 Require(op!=0 && key==op && BinaryPrimitives.ReadInt32LittleEndian(b[60..])==Selected,"point_owner");
                 if(replacementLeft>=0)Require(replacementLeft-->0,"hold_extra");
-                Draw(BinaryPrimitives.ReadSingleLittleEndian(b[32..]),BinaryPrimitives.ReadSingleLittleEndian(b[36..]),BinaryPrimitives.ReadSingleLittleEndian(b[52..]),BinaryPrimitives.ReadSingleLittleEndian(b[40..]));
+                Draw(BinaryPrimitives.ReadSingleLittleEndian(b[32..]),BinaryPrimitives.ReadSingleLittleEndian(b[36..]),BinaryPrimitives.ReadSingleLittleEndian(b[52..]),BinaryPrimitives.ReadSingleLittleEndian(b[40..]),BinaryPrimitives.ReadInt32LittleEndian(b[56..]));
             }
             return;
         }
@@ -852,8 +852,9 @@ public sealed partial class RasterReplay
             Require(air.Flow is >=1 and <=100 && air.Softness is >=0 and <=100 && air.GrainSize is >=.3f and <=8 &&
                 air.Grain is >=0 and <=100 && air.Bleed is >=0 and <=100 && air.Angle is >=-180 and <=180,"medium_settings");
         }else if(tip==Tip.Airbrush){
-            Require(!Canvas.IsVector && a.Length==baseLength+3,"air_settings");
-            air=new(float.Parse(a[baseLength],c),float.Parse(a[baseLength+1],c),bool.Parse(a[baseLength+2]));
+            bool adaptive=a.Length==baseLength+4&&(a[^1] is "adaptive1" or "adaptive2" or "adaptive3");
+            Require(!Canvas.IsVector && (adaptive||a.Length==baseLength+3),"air_settings");
+            air=new(float.Parse(a[baseLength],c),float.Parse(a[baseLength+1],c),bool.Parse(a[baseLength+2]),Adaptive:adaptive,CapturePeak:a[^1] is "adaptive2" or "adaptive3",ExplicitHold:a[^1]=="adaptive3");
             Require(air.Flow is >=1 and <=100 && air.Softness is >=0 and <=100,"air_settings");
         }else Require(a.Length==baseLength,"pen_settings");
         Require((replaced?Math.Abs(x)<=20000&&Math.Abs(y)<=20000:x>=0 && x<Canvas.Width && y>=0 && y<Canvas.Height) && width is >=1 and <=5000 && float.IsFinite(angle) && alpha is >=0 and <=255,"settings");
@@ -887,14 +888,15 @@ public sealed partial class RasterReplay
         Require(VectorTrace.Describe(Canvas,first)==detail,"vector_geometry");
         vectorCommitted=true;
     }
-    private void Draw(float px,float py,float radius,float pressure)
+    private void Draw(float px,float py,float radius,float pressure,int clock)
     {
+        Require(clock is >=0 and <=250001 && (clock==0||tip==Tip.MediRound||(tip==Tip.Airbrush&&clock==1&&points&&px==x&&py==y)),"sample_clock");
         Require(started && !changed && Math.Abs(px)<=20000 && Math.Abs(py)<=20000 && radius is >=0.5f and <=2500,"sample");
         if(Canvas.IsVector){
             Require(!vectorCommitted && float.IsFinite(pressure),"vector_pressure");
             if(erasePoints.Count>0){Require(!eraseEnded && vectorDelta==null,"erase_sample");erasePoints.Add(new(px,py,radius,pressure));return;}
             if(!points)Canvas.ExtendVector(new(x,y,radius,pressure));
-            if(points || x!=px || y!=py)Canvas.ExtendVector(new(px,py,radius,pressure));
+            if(points || x!=px || y!=py)Canvas.ExtendVector(new(px,py,radius,pressure){SampleClock=clock});
             points=true;x=px;y=py;return;
         }
         bool first=!points;
@@ -905,8 +907,8 @@ public sealed partial class RasterReplay
             roundPen?.Add(x,y,pressure);
             airPath?.Add(x,y,r,pressure);
         }
-        if(airPath!=null){if(!first || px!=x || py!=y)airPath.Add(px,py,radius,pressure);}
-        else if(roundPen!=null)roundPen.Add(px,py,pressure);
+        if(airPath!=null){if(!first || px!=x || py!=y)airPath.Add(px,py,radius,pressure,clock==1);}
+        else if(roundPen!=null)roundPen.Add(px,py,pressure,clock);
         else if(stamps!=null)stamps.Move(x,y,r,px,py,radius,pressure);
         else Canvas.Line(x,y,r,px,py,radius,tip);
         if(tip!=Tip.Eraser){Canvas.Paths[^1].Add(new(px,py));Canvas.Paths[^1].Radii.Add(radius);}

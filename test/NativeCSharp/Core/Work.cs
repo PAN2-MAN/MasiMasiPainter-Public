@@ -15,10 +15,13 @@ public sealed partial class Paper
         bool flags=false;foreach(var layer in layers)flags|=layer.Clipping||layer.AlphaLock;
         bool text=false;foreach(var l in layers)text|=l.Caption!=null;
         bool frames=false;foreach(var l in layers)frames|=l.Frame!=null;
-        bool stack=false;foreach(var l in layers)stack|=l.StackFilter!=null;
+        bool timed=false;
+        foreach(var layer in layers)foreach(var shape in layer.Shapes)
+            if(shape.Style.Tip==Tip.MediRound&&System.Linq.Enumerable.Any(shape.Points,p=>p.SampleClock!=0))timed=true;
+        bool stack=timed;foreach(var l in layers)stack|=l.StackFilter!=null;
         bool effects=false;foreach(var layer in layers)effects|=layer.HasEffect;
         effects|=stack;frames|=effects;text|=frames;flags|=text;withBodies|=flags;
-        w.Write("MMP");w.Write(stack?14:effects?13:frames?11:text?10:flags?9:withBodies?8:7);w.Write(layers[0].Width);w.Write(layers[0].Height);w.Write(layers.Count);w.Write(selected);
+        w.Write("MMP");w.Write(timed?15:stack?14:effects?13:frames?11:text?10:flags?9:withBodies?8:7);w.Write(layers[0].Width);w.Write(layers[0].Height);w.Write(layers.Count);w.Write(selected);
         foreach(var l in layers)
         {
             w.Write(l.IsVector);w.Write(l.Name);w.Write(l.Visible);w.Write(l.Locked);w.Write(l.LayerOpacity);
@@ -55,7 +58,7 @@ public sealed partial class Paper
                         w.Write(n.Out.X);w.Write(n.Out.Y);w.Write(n.Smooth);
                     }
                     w.Write(s.Points.Count);
-                    foreach(var p in s.Points){w.Write(p.X);w.Write(p.Y);w.Write(p.Radius);w.Write(p.Pressure);}
+                    foreach(var p in s.Points){w.Write(p.X);w.Write(p.Y);w.Write(p.Radius);w.Write(p.Pressure);if(timed&&t.Tip==Tip.MediRound)w.Write(p.SampleClock);}
                 }
                 continue;
             }
@@ -87,7 +90,7 @@ public sealed partial class Paper
         int Count(int max=1000000){int n=r.ReadInt32();return (uint)n<=max?n:throw new InvalidDataException();}
         float Number(float limit=100000){float n=r.ReadSingle();return Math.Abs(n)<=limit?n:throw new InvalidDataException();}
         string magic=r.ReadString();version=r.ReadInt32();
-        if(magic!="MMP" || version<1 || version>14)throw new InvalidDataException("未対応の作品形式");
+        if(magic!="MMP" || version<1 || version>15)throw new InvalidDataException("未対応の作品形式");
         int width=r.ReadInt32(),height=version>=7?r.ReadInt32():width;
         if(width<1 || height<1 || width>Limit || height>Limit || version<7 && width!=Size)throw new InvalidDataException("未対応のキャンバスサイズ");
         int count=Count(1024),selected=Count(count-1);
@@ -139,7 +142,7 @@ public sealed partial class Paper
                     var pts=new InkPoint[Count()];
                     for(int k=0;k<pts.Length;k++)
                     {
-                        pts[k]=new(Number(),Number(),Number(),Number());
+                        pts[k]=new(Number(),Number(),Number(),Number()){SampleClock=version>=15&&t.Tip==Tip.MediRound?Count(250001):0};
                         if(pts[k].Radius<0 || (! (rings.Length>0) && pts[k].Radius==0))throw new InvalidDataException();
                     }
                     l.shapes.Add(new VectorShape(t,pts,rings,id){Nodes=nodes.Length>0?Array.AsReadOnly(nodes):null,BezierClosed=closed});

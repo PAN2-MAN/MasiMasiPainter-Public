@@ -133,7 +133,7 @@ public sealed partial class Paper
             }
         },new WorkHistory.ChangeInfo("raster",tiles.Count,paths.Count));
     }
-    private static long Cost(VectorShape? s)=>s==null?0:160+16L*s.Points.Count+4L*s.Rings.Count;
+    private static long Cost(VectorShape? s)=>s==null?0:160+20L*s.Points.Count+4L*s.Rings.Count;
     private void RecordVector(Edit edit)
     {
         if(edit.Before==null)

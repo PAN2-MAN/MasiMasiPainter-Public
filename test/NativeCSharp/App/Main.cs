@@ -42,7 +42,28 @@ public partial class Main : Control
     }
     private readonly Dictionary<Paper,Dictionary<(int x,int y),ImageTexture>> cache = new();
     private readonly byte[] rgba = new byte[Paper.Tile*Paper.Tile*4];
-    private Tip tip;
+    private Tip currentTip;
+    private (double size,double opacity,bool pressure) beforeEraser=(12,100,true);
+    private (double size,double opacity,bool pressure) eraserSettings=(12,100,true);
+    private Tip tip
+    {
+        get=>currentTip;
+        set
+        {
+            if(value==currentTip)return;
+            if(value==Tip.Eraser){
+                beforeEraser=(spin.Value,alpha.Value,pressure.ButtonPressed);
+                currentTip=value;
+                spin.Value=eraserSettings.size;alpha.Value=eraserSettings.opacity;pressure.ButtonPressed=eraserSettings.pressure;
+                pressure.Visible=true;markerPressure.Visible=false;angle.Visible=false;
+            }else if(currentTip==Tip.Eraser){
+                eraserSettings=(spin.Value,alpha.Value,pressure.ButtonPressed);
+                currentTip=value;
+                angle.Visible=markerPressure.Visible=value==Tip.Marker;pressure.Visible=value!=Tip.Marker;
+                spin.Value=beforeEraser.size;alpha.Value=beforeEraser.opacity;pressure.ButtonPressed=beforeEraser.pressure;
+            }else currentTip=value;
+        }
+    }
     private StampPath? stamps;
     private RoundPenPath? roundPen;
     private AirbrushPath? airPath;
@@ -207,7 +228,7 @@ public partial class Main : Control
                     QueueRedraw();
                     return;
                 }
-                drawing=true;
+                drawing=true;sampleTime=Time.GetTicksUsec();previousMotion=Vector2.Zero;
                 strokeOp=diagnostics?.Current??0;strokeRevision=journal.Revision;diagnostics?.Write("stroke_start");
                 guideStart=p;
                 p=SnapGuide(p);
@@ -220,7 +241,7 @@ public partial class Main : Control
                     strokeTip is Tip.Pencil or Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Stepped?DecorLog(strokeTip):
                     strokeTip is Tip.SaiWater or Tip.Water or Tip.Outline?WetLog(strokeTip):
                     strokeTip is Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker?FormattableString.Invariant($" {airFlow.Value:R} {airSoftness.Value:R} {airAlpha.ButtonPressed} {grainSize.Value:R} {grainAmount.Value:R} {bleed.Value:R} {nibAngle.Value:R}"):
-                    strokeTip==Tip.Airbrush?FormattableString.Invariant($" {airFlow.Value:R} {airSoftness.Value:R} {airAlpha.ButtonPressed}"):"";
+                    strokeTip==Tip.Airbrush?FormattableString.Invariant($" {airFlow.Value:R} {airSoftness.Value:R} {airAlpha.ButtonPressed} adaptive3"):"";
                 if(paper.IsVector)
                 {
                     if(tip==Tip.Eraser){BeginVectorErase(p);return;}
@@ -265,13 +286,41 @@ public partial class Main : Control
         GD.Print("Input and history: ",ok);
         GetTree().Quit(ok?0:1);
     }
-    private void Stroke(Vector2 p,float r,float force=0)
+    private ulong sampleTime;
+    private Vector2 previousMotion;
+    private void Stroke(Vector2 p,float r,float force=0,bool hold=false)
+    {
+        var delta=p-last;
+        var now=Time.GetTicksUsec();
+        int us=(int)Math.Min(250000UL,now-sampleTime);
+        sampleTime=now;
+        bool timed=!repainting&&(paper.IsVector?tip==Tip.Round&&paper.HasDraft:roundPen!=null);
+        var start=last;float startRadius=lastRadius;
+        float startForce=previousForce;
+        int steps=1;
+        Vector2 bend=Vector2.Zero;
+        if(!pending&&!repainting&&!warpDrag&&!lassoDragging&&!erasingVector&&corrected==null
+            &&delta.Length()*CanvasScale>4&&previousMotion.Dot(delta)>0){
+            bend=previousMotion.Normalized()*delta.Length()-delta;
+            steps=Math.Clamp((int)MathF.Ceiling(bend.Length()*CanvasScale/3),1,8);
+        }
+        if(delta!=Vector2.Zero)previousMotion=delta;
+        previousForce=InputPressure.Normalize(force);
+        for(int i=1;i<=steps;i++){
+            float t=(float)i/steps;
+            var q=i==steps?p:start+delta*t+bend*(t*(1-t)*(1-t));
+            PaintSample(q,i==steps?r:Mathf.Lerp(startRadius,r,t),i==steps?force:Mathf.Lerp(startForce,previousForce,t),
+                hold && tip==Tip.Airbrush?1:timed?1+us*i/steps-us*(i-1)/steps:0);
+        }
+    }
+    private float previousForce;
+    private void PaintSample(Vector2 p,float r,float force,int clock)
     {
         force=InputPressure.Normalize(force);
         if(!repainting&&holdActive&&TrackCorrection(p,r,force))return;
         if(!repainting&&diagnostics!=null){
             var screen=Origin+p*CanvasScale;
-            diagnostics.Point(new(8,active,screen.X,screen.Y,p.X,p.Y,force,0,0,r,0,selected));
+            diagnostics.Point(new(8,active,screen.X,screen.Y,p.X,p.Y,force,0,0,r,clock,selected));
         }
         if(warpDrag){warpEnd=p;QueueRedraw();return;}
         if(lassoDragging){lassoPoints.Add(new(p.X,p.Y,r,force));QueueRedraw();return;}
@@ -279,7 +328,7 @@ public partial class Main : Control
         if(paper.IsVector)
         {
             if(pending)paper.ExtendVector(new(last.X,last.Y,r,force));
-            if(p!=last || !pending)paper.ExtendVector(new(p.X,p.Y,r,force));
+            if(p!=last || !pending)paper.ExtendVector(new(p.X,p.Y,r,force){SampleClock=clock});
             pending=false;last=p;lastRadius=r;QueueRedraw();return;
         }
         bool firstSample=pending;
@@ -291,11 +340,11 @@ public partial class Main : Control
         }
         if(airPath!=null){
             if(firstSample)airPath.Add(last.X,last.Y,lastRadius,force);
-            if(!firstSample || p!=last)airPath.Add(p.X,p.Y,r,force);
+            if(!firstSample || p!=last)airPath.Add(p.X,p.Y,r,force,clock==1);
             if(p!=last)lastAirMotion=Time.GetTicksMsec();
             lastAirPressure=force;
         }
-        else if(roundPen!=null){if(firstSample)roundPen.Add(last.X,last.Y,force);roundPen.Add(p.X,p.Y,force);}
+        else if(roundPen!=null){if(firstSample)roundPen.Add(last.X,last.Y,force);roundPen.Add(p.X,p.Y,force,clock);}
         else if(stamps!=null)stamps.Move(last.X,last.Y,lastRadius,p.X,p.Y,r,force);
         else paper.Line(last.X,last.Y,lastRadius,p.X,p.Y,r,tip);
         last=p;lastRadius=r;

@@ -34,7 +34,7 @@ public partial class Main
                     PollCorrection(stillSince+1000);if(corrected==null)throw new Exception("missing hold "+tool);
                     _Input(new InputEventMouseMotion{Position=pos+new Vector2(28,4),Pressure=.8f});
                 }
-                  if(tool==Tip.Airbrush){using var trace=diagnostics?.Use(strokeOp);Stroke(last,lastRadius,lastAirPressure);Stroke(last,lastRadius,lastAirPressure);}
+                  if(tool==Tip.Airbrush){using var trace=diagnostics?.Use(strokeOp);Stroke(last,lastRadius,lastAirPressure);Stroke(last,lastRadius,lastAirPressure,hold:true);}
                 _Input(new InputEventMouseButton{ButtonIndex=MouseButton.Left,Position=pos,Pressed=false});
                 if(tool==Tip.Marker){
                     var heldRevision=journal.Revision;

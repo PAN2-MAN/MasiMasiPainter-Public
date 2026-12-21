@@ -30,7 +30,11 @@ public sealed partial class Paper
     internal bool LegacyBrushEdges;
     private Dictionary<int,byte>? brushEdges;
     private int BrushAlpha(int pos,int amount)=>brushEdges!=null&&brushEdges.TryGetValue(pos,out var w)?(amount*w+8)/16:amount;
-    internal void StampPressure(float pressure)=>opacity=(int)MathF.Round(strokeOpacity*Math.Clamp(pressure,0,1));
+    private Dictionary<(int,int),byte[]>? peak;
+    internal void StampPressure(float pressure){
+        peak??=new();
+        opacity=(int)MathF.Round(strokeOpacity*Math.Clamp(pressure,0,1));
+    }
     public void Begin(uint color,int alpha)
     {
         End();
@@ -41,6 +45,7 @@ public sealed partial class Paper
     }
     public void End()
     {
+        peak=null;
         if(IsVector)
         {
             if(before!=null && opacity==0)Paths.RemoveRange(before.PathCount,Paths.Count-before.PathCount);
@@ -56,6 +61,7 @@ public sealed partial class Paper
     }
     public void Travel(bool forward)
     {
+        peak=null;
         if(IsVector)FinishVector();else End();
         Journal.Travel(forward);
     }
@@ -120,7 +126,7 @@ public sealed partial class Paper
             int stop=Math.Min(Width,right[row]+1);
             int start=Math.Max(0,left[row]);
             if(start>=stop)continue;
-            if(before!=null && prevRight[row]>start && prevLeft[row]<stop)
+            if(peak==null && before!=null && prevRight[row]>start && prevLeft[row]<stop)
             {
                 int oldStart=prevLeft[row],oldStop=prevRight[row];
                 prevLeft[row]=Math.Min(oldStart,start);
@@ -165,7 +171,16 @@ public sealed partial class Paper
                 int index=row%Tile*Tile+col%Tile;
                 if(before!=null && !before.ContainsKey(key)){before[key]=data;Pixels[key]=data=(uint[])data.Clone();}
                 bool erase=tip==Tip.Eraser;
-                if(!AlphaLock&&opacity==255) data.AsSpan(index,width).Fill(erase?0u:rgb|0xff000000u);
+                if(peak!=null){
+                    if(!peak.TryGetValue(key,out var mask))peak[key]=mask=new byte[Tile*Tile];
+                    var source=before![key];
+                    for(int i=index;i<index+width;i++){
+                        if(mask[i]>=opacity)continue;
+                        mask[i]=(byte)opacity;
+                        data[i]=Blend(source[i],erase);
+                    }
+                }
+                else if(!AlphaLock&&opacity==255) data.AsSpan(index,width).Fill(erase?0u:rgb|0xff000000u);
                 else
                 {
                     var original=before![key];

@@ -21,7 +21,7 @@ internal static class VectorTrace
             }
             if(s.Style.Tip==Tip.FixedSquare){Number(s.Style.SquareSpacing);Add(s.Style.SquarePressureAlpha?1u:0u);}
             for(int i=0;i<s.Points.Count;i++){
-                var p=s.Points[i];Number(p.X);Number(p.Y);Number(p.Radius);Number(p.Pressure);
+                var p=s.Points[i];Number(p.X);Number(p.Y);Number(p.Radius);Number(p.Pressure);if(p.SampleClock!=0)Add((uint)p.SampleClock);
             }
             text.Append(FormattableString.Invariant($" {s.Id:N}:{s.Points.Count}:{check:X16}"));
         }
