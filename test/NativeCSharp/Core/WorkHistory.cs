@@ -94,8 +94,16 @@ public sealed partial class Paper
             if(data.Length==0)continue;
             tiles.Add(new(key,data,ReferenceEquals(old,EmptyTile)));bytes+=32+data.Length*4L;
         }
-        if(tiles.Count==0 && paths.Count==0)return;
+        var outlines=change.KeepBodies?null:UpdateBodies(change);
+        if(outlines!=null)bytes+=outlines.Count*(Tile*Tile/4+128L);
+        var frame=change.Frame;
+        if(tiles.Count==0 && paths.Count==0&&outlines==null&&frame==null)return;
+        var masks=change.Selection;
+        if(masks is {} pair)bytes+=MaskBytes(pair.old,pair.next);
         Journal.Record(this,bytes,forward=>{
+            if(outlines!=null)foreach(var edit in outlines)RestoreBody(edit.Key,forward?edit.Next:edit.Old);
+            if(frame is {} f)Frame=forward?f.next:f.old;
+            if(masks is {} m)Region=forward?m.next:m.old;
             if(forward)Paths.AddRange(paths);
             else Paths.RemoveRange(Paths.Count-paths.Count,paths.Count);
             Dictionary<uint,uint[]>? uniform=null;
@@ -152,6 +160,3 @@ public sealed partial class Paper
         },new WorkHistory.ChangeInfo("vector",Before:old.Length,After:next.Length));
     }
 }
-
-
-

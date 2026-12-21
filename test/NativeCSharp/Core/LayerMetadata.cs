@@ -13,7 +13,7 @@ public sealed partial class Paper
 
     public Paper Duplicate(Guid? layerId=null)
     {
-        var result=new Paper(IsVector,Width,Height){GroupId=layerId??Guid.NewGuid(),Name=Name+" のコピー",Visible=true,LayerOpacity=LayerOpacity,IsFolder=IsFolder,FolderId=FolderId,BlendMode=BlendMode};
+        var result=new Paper(IsVector,Width,Height){StackFilter=StackFilter,Original=Original,Unmasked=Unmasked,Adjustment=Adjustment,HiddenPixels=HiddenPixels,effectArea=effectArea,Frame=Frame,Caption=Caption,GroupId=layerId??Guid.NewGuid(),Name=Name+" のコピー",Visible=true,LayerOpacity=LayerOpacity,IsFolder=IsFolder,FolderId=FolderId,Clipping=Clipping,AlphaLock=AlphaLock,BlendMode=BlendMode};
         if(IsVector)
         {
             var bytes=result.GroupId.ToByteArray();
@@ -26,6 +26,7 @@ public sealed partial class Paper
         }
         else
         {
+            foreach(var pair in bodies)result.bodies.Add(pair.Key,pair.Value);
             foreach(var (key,data) in Pixels)
             {
                 result.Pixels[key]=(uint[])data.Clone();
@@ -41,5 +42,3 @@ public sealed partial class Paper
         return result;
     }
 }
-
-

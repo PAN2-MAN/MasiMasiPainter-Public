@@ -32,8 +32,12 @@ public partial class Main : Control
         selector.Select(selected);
         RebuildLayerRows();
         status.Text=$"{paper.Width} × {paper.Height}     "+selector.GetItemText(selected);
-        RefreshLayerControls();RecordLayers();
+        RefreshLayerControls();SyncFrame();RecordLayers();
         SyncBrushChoices?.Invoke();
+        if(!paper.IsVector&&!paper.IsFolder&&shownOptions is "通常選択" or "グラデ" or "投げ縄塗り"){
+            regionTool=shownOptions=="投げ縄塗り"?"paint":shownOptions;
+            lassoPaint=true;bucket=pickingColor=false;
+        }
         QueueRedraw();
     }
     private readonly Dictionary<Paper,Dictionary<(int x,int y),ImageTexture>> cache = new();
@@ -50,7 +54,7 @@ public partial class Main : Control
     private readonly SpinBox alpha=new(){MinValue=0,MaxValue=100,Value=100};
     private readonly SpinBox angle=new(){MinValue=0,MaxValue=90,Value=0};
     private bool pending;
-    private float Radius(float force)=>Math.Max(.5f,width*.5f*(tip!=Tip.Marker && pressure.ButtonPressed && force>0 ? Mathf.Lerp(tip==Tip.Square?.08f:tip==Tip.Airbrush?(float)airMinimum.Value/100:.1f,1,force):1));
+    private float Radius(float force)=>Math.Max(.5f,width*.5f*(tip!=Tip.Marker && pressure.ButtonPressed && force>0 ? Mathf.Lerp(tip==Tip.Square?.08f:(tip is Tip.Airbrush or Tip.GrainAir or Tip.CopicMarker or Tip.CopicBrush)?(float)airMinimum.Value/100:.1f,1,InputPressure.Normalize(force)):1));
     private void Finish()
     {
         bool trace=drawing;long start=trace?System.Diagnostics.Stopwatch.GetTimestamp():0;
@@ -58,6 +62,7 @@ public partial class Main : Control
         if(warpDrag)FinishWarp(warpEnd);
         FinishLasso();
         EndVectorErase();
+        if(holdActive)FinishCorrection();
         if(pending) Stroke(last,lastRadius);
         pending=false;
         drawing=false;
@@ -69,7 +74,7 @@ public partial class Main : Control
             if(draft && bezDraw && tip!=Tip.Eraser && paper.Shapes.Count>first)
                 ConvertWithTrace(first,bezTolerance);
         }
-        else {roundPen?.FinishDot();roundPen=null;airPath=null;paper.End();}
+        else {roundPen?.FinishDot();roundPen=null;airPath?.Finish();airPath=null;paper.End();}
         UpdateThumbnail();
         if(trace && strokeOp!=0){
             if(journal.Revision!=strokeRevision)Result("changed","stroke_data");
@@ -94,13 +99,15 @@ public partial class Main : Control
     }
     public override void _Notification(int what)
     {
-        if(what==NotificationApplicationPaused){FlushMetrics(System.Diagnostics.Stopwatch.GetTimestamp());suspended=true;diagnostics?.Beat(true);diagnostics?.Write("paused");}
+        if(what==NotificationApplicationPaused){EndFingerPicker(default,"pause");SaveInputPreferences();SaveBrushPreferences();FlushMetrics(System.Diagnostics.Stopwatch.GetTimestamp());suspended=true;diagnostics?.Beat(true);diagnostics?.Write("paused");}
         if(what==NotificationApplicationResumed){suspended=false;diagnostics?.Beat();frameWindow.Reset(System.Diagnostics.Stopwatch.GetTimestamp());diagnostics?.Write("resumed");}
         if(what==NotificationWMWindowFocusOut) {AbortGesture();Finish(); moving=false; ResetTouches();}
     }
     public override void _Input(InputEvent e)
     {
         if(homeVisible)return;
+        if(e is InputEventKey && GetViewport().GuiGetFocusOwner() is TextEdit)return;
+        if(sortingBrushes&&SortPointer(e)){GetViewport().SetInputAsHandled();return;}
         if(HandleLayerIconInput(e)){GetViewport().SetInputAsHandled();return;}
         if(HandleLayerGestureInput(e)){GetViewport().SetInputAsHandled();return;}
         if(IsHighlightPress(e))return; // Leave GUI handling intact and do not cancel pending taps.
@@ -162,11 +169,16 @@ public partial class Main : Control
                     PickColor(Mathf.FloorToInt(p.X),Mathf.FloorToInt(p.Y),b.ShiftPressed);return;
                 }
                 if(!CanPaint()){
+                    if(paper.HasEffect)status.Text="調整やマスクを外すか、ラスタライズして描画してください";
+                    else if(paper.Caption!=null)status.Text="文字はテキストツールで編集できます。描き込むにはラスタライズしてください";
                     if(!paper.IsFolder)
                         diagnostics?.Write(paper.IsVector?"vector_block_v1":"raster_block_v1",0,$"{selected} {paper.GroupId:N}");
                     Result("rejected",BlockedLayer()??"not_paintable");return;
                 }
                 if(!new Rect2(0,0,paper.Width,paper.Height).HasPoint(p)){Result("rejected","outside_canvas");return;}
+                if(!bucket&&paper.AlphaLock&&tip==Tip.Eraser){
+                    status.Text="消去するにはαロックを解除してください";Result("rejected","alpha_lock");return;
+                }
                 if(bucket)
                 {
                     diagnostics?.Write("bucket_start",0,paper.IsVector?"vector":"raster");
@@ -184,7 +196,7 @@ public partial class Main : Control
                     int n;
                     try{n=paper.IsVector
                         ?fillTrace!.Apply(paper)
-                        :paper.FillConnected((int)p.X,(int)p.Y,fillColor,fillAlpha,all.ButtonPressed?VisibleLayers():null,gaps[gap.Selected],vector.ButtonPressed);
+                        :paper.FillConnected((int)p.X,(int)p.Y,fillColor,fillAlpha,all.ButtonPressed?Paper.RenderStack(layers):null,gaps[gap.Selected],vector.ButtonPressed);
                     }catch(InvalidOperationException ex){diagnostics?.Error("bucket",ex);Result("failed","bucket_exception");status.Text=ex.Message;return;}
                     var elapsed=System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                     if(fillTrace!=null)EndVectorFill(fillTrace);
@@ -205,6 +217,9 @@ public partial class Main : Control
                 var penSettings=CurrentRoundPen();
                 string penLog=strokeTip==Tip.MediRound?FormattableString.Invariant($" {penSettings.MinimumPercent:R} {penSettings.PressureAlpha} {penSettings.Ooze} {penSettings.Lines} {penSettings.Spacing:R}"):
                     strokeTip==Tip.FixedSquare?FormattableString.Invariant($" {squareSpacing.Value:R} {squareAlpha.ButtonPressed}"):
+                    strokeTip is Tip.Pencil or Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Stepped?DecorLog(strokeTip):
+                    strokeTip is Tip.SaiWater or Tip.Water or Tip.Outline?WetLog(strokeTip):
+                    strokeTip is Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker?FormattableString.Invariant($" {airFlow.Value:R} {airSoftness.Value:R} {airAlpha.ButtonPressed} {grainSize.Value:R} {grainAmount.Value:R} {bleed.Value:R} {nibAngle.Value:R}"):
                     strokeTip==Tip.Airbrush?FormattableString.Invariant($" {airFlow.Value:R} {airSoftness.Value:R} {airAlpha.ButtonPressed}"):"";
                 if(paper.IsVector)
                 {
@@ -219,12 +234,13 @@ public partial class Main : Control
                 int opacity=(int)Math.Round(alpha.Value*2.55);
                 float radians=Mathf.DegToRad((float)angle.Value);
                 diagnostics?.Write("raster_v1",0,FormattableString.Invariant($"{selected} {(int)strokeTip} {p.X:R} {p.Y:R} {width:R} {radians:R} {rgba} {opacity}")+penLog);
+                ArmCorrection(p,new(rgba,(byte)opacity,strokeTip,width,radians,penSettings,(float)squareSpacing.Value,squareAlpha.ButtonPressed));
                 paper.Begin(rgba,opacity);
                 if(tip!=Tip.Eraser)paper.Paths.Add(new(){new(p.X,p.Y)});
                 pending=true;
                 stamps=strokeTip is Tip.Square or Tip.FixedSquare or Tip.Marker or Tip.MarkerPressure ? new StampPath(paper,strokeTip,width,radians,1u,(float)squareSpacing.Value,squareAlpha.ButtonPressed):null;
                 roundPen=strokeTip==Tip.MediRound?new RoundPenPath(paper,width,penSettings):null;
-                airPath=strokeTip==Tip.Airbrush?new AirbrushPath(paper,width,new((float)airFlow.Value,(float)airSoftness.Value,airAlpha.ButtonPressed)):null;
+                airPath=strokeTip is Tip.Pencil or Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Stepped or Tip.Airbrush or Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker or Tip.Outline or Tip.Water or Tip.SaiWater?new AirbrushPath(paper,width,CurrentMedium(strokeTip)):null;
                 lastAirMotion=lastAirHold=Time.GetTicksMsec();lastAirPressure=0;
             }
         }
@@ -251,7 +267,9 @@ public partial class Main : Control
     }
     private void Stroke(Vector2 p,float r,float force=0)
     {
-        if(diagnostics!=null){
+        force=InputPressure.Normalize(force);
+        if(!repainting&&holdActive&&TrackCorrection(p,r,force))return;
+        if(!repainting&&diagnostics!=null){
             var screen=Origin+p*CanvasScale;
             diagnostics.Point(new(8,active,screen.X,screen.Y,p.X,p.Y,force,0,0,r,0,selected));
         }
@@ -288,8 +306,9 @@ public partial class Main : Control
     {
         DrawSetTransform(Origin,0,Vector2.One*CanvasScale);
         DrawRect(new Rect2(0,0,paper.Width,paper.Height),Colors.White);
-        var visible=VisibleLayers();
-        if(visible.Exists(l=>l.BlendMode!=LayerBlend.Normal))DrawLayer(CompositeView(visible));
+        var visible=DisplayLayers();
+        if(visible.Exists(l=>l.StackFilter!=null)) { compositeView=null; DrawLayer(Paper.Flatten(visible)); }
+        else if(visible.Exists(l=>l.Clipping||l.BlendMode!=LayerBlend.Normal))DrawLayer(CompositeView(visible));
         else {compositeView=null;foreach(var l in visible)DrawLayer(l);}
         DrawGuides();DrawSelection();DrawRedrawPreview();DrawBezierPreview();DrawMeshPreview();DrawWarpPreview();
         if(warpDrag)DrawArc(warpEnd,moveRadius,0,Mathf.Tau,64,Colors.DeepSkyBlue,1/CanvasScale);
@@ -298,7 +317,8 @@ public partial class Main : Control
         ObserveDraw();
         ShowHistory();scaleLabel.Text=CanvasScale.ToString("P1");
     }
-    private bool CanPaint()=>!paper.Locked && VisibleLayers().Contains(paper) && !layers.Exists(l=>l.IsFolder && l.GroupId==paper.FolderId && l.Locked);
+    private bool CanPaint()=>!paper.HasEffect&&paper.StackFilter==null&&CanEditLayer();
+    private bool CanEditLayer()=>paper.Caption==null&&!paper.Locked && VisibleLayers().Contains(paper) && !layers.Exists(l=>l.IsFolder && l.GroupId==paper.FolderId && l.Locked);
     private Paper? compositeView;
     private Paper CompositeView(List<Paper> visible)
     {
@@ -312,6 +332,8 @@ public partial class Main : Control
         }
         var dirty=new HashSet<(int,int)>();
         foreach(var layer in visible){dirty.UnionWith(layer.Dirty);layer.Dirty.Clear();}
+        if(dirty.Count==0)return compositeView;
+        visible=Paper.ResolveClips(visible,dirty);
         foreach(var key in dirty){
             compositeView.Pixels.Remove(key,out var buffer);compositeView.Dirty.Add(key);
             if(buffer!=null)Array.Clear(buffer);
@@ -375,12 +397,3 @@ public partial class Main : Control
         return new Rect2I(min,max-min);
     }
 }
-
-
-
-
-
-
-
-
-

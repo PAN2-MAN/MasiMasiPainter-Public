@@ -15,7 +15,7 @@ public partial class Main
         if(diagnostics==null)return;
         for(int i=0;i<layers.Count;i++){
             var l=layers[i];
-            diagnostics.Write("layer",0,FormattableString.Invariant($"index={i} layer_id={l.GroupId:N} count={layers.Count} active={i==selected} vector={l.IsVector} folder={l.IsFolder} visible={l.Visible} locked={l.Locked} opacity={l.LayerOpacity} blend={l.BlendMode}"));
+            diagnostics.Write("layer",0,FormattableString.Invariant($"index={i} layer_id={l.GroupId:N} count={layers.Count} active={i==selected} vector={l.IsVector} folder={l.IsFolder} visible={l.Visible} locked={l.Locked} opacity={l.LayerOpacity} blend={l.BlendMode}{(l.AlphaLock?" alpha_lock=1":"")}{(l.Clipping?" clip=1":"")}"));
         }
     }
     private void RecordPoint(int kind,int id,Vector2 pos,float force=0,Vector2 tilt=default,int flags=0,float radius=0)
@@ -112,11 +112,3 @@ public partial class Main
         RecordState("command");
     }
 }
-
-
-
-
-
-
-
-

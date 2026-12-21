@@ -21,18 +21,21 @@ public partial class Main
     private bool savedWork,reportedFailure,reportedRecovery;
     private void StartLog(string? name=null,Stream? opened=null,int version=4)
     {
-        EndLog();
+        SaveInputPreferences();EndLog();
         touchOps.Clear();mouseOps.Clear();tapOp=0;
         savedWork=name!=null;
         workName=name??WorkNames.New(WorkFolder,LogFolder,DateTimeOffset.Now);
         reportedFailure=reportedRecovery=false;
         diagnostics=new WorkLog(Path.Combine(LogFolder,workName+".jsonl"),OS.GetName(),BuildId,Path.Combine(DataPath("診断"),"active.txt"));
         diagnostics.Beat();
+        diagnostics.Write("brush_preferences_load",0,brushLoadState);
+        diagnostics.Write("input_settings_load",0,inputLoadState+" "+InputState);
         StartMetrics();
         if(!savedWork)diagnostics.Write("create",0,$"{paper.Width}x{paper.Height}");
         bool blank=!savedWork && layers.Count==1 && selected==0 && !paper.IsVector && !paper.IsFolder &&
             paper.Pixels.Count==0 && paper.Paths.Count==0 && journal.UndoCount==0 && !drawing;
         if(opened!=null){
+            if(layers.Exists(l=>l.Caption!=null)){diagnostics.Write("replay_base",0,"text_excluded");return;}
             if(version<4){diagnostics.Write("replay_base",0,"legacy_format");return;}
             try{
                 var copy=ReplayBase.Capture(opened,WorkRoot,workName);
@@ -96,7 +99,7 @@ public partial class Main
     }
     private byte[] EncodePng()
     {
-        using var image=Image.CreateFromData(paper.Width,paper.Height,false,Image.Format.Rgba8,Paper.FlattenWhite(VisibleLayers()));
+        using var image=Image.CreateFromData(paper.Width,paper.Height,false,Image.Format.Rgba8,Paper.FlattenWhite(layers));
         var bytes=image.SavePngToBuffer();
         if(bytes.Length==0)throw new IOException("PNG変換失敗");
         return bytes;
@@ -174,14 +177,3 @@ public partial class Main
         status.Text="読み込み済み　"+Path.GetFileName(path);
     }
 }
-
-
-
-
-
-
-
-
-
-
-

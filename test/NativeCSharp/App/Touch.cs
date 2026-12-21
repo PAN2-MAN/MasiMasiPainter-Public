@@ -15,7 +15,7 @@ public partial class Main
     private readonly HashSet<int> ignored=new();
     // Signal-based estimate only. A stationary touch has no pressure/tilt metadata.
     private static bool PenSignal(InputEventScreenDrag d)=>
-        d.PenInverted || d.Tilt.LengthSquared()>.0001f || d.Pressure is >0 and <1;
+        InputPressure.PenEvidence(d.Pressure,d.Tilt.LengthSquared(),d.PenInverted);
     private int members,active=-1;
     private bool invalid,gesture,waiting,second,touchFill;
     private ulong down,release,started;
@@ -23,16 +23,18 @@ public partial class Main
     private const int Tap=400, Hold=550, Move=12, Double=160, Near=24;
     private void ResetTouches()
     {
-        CancelTap();rejectedDrags.Clear();touchOps.Clear();penId=-1;guardUntil=0;ignored.Clear();contacts.Clear();origins.Clear();
+        EndFingerPicker(default,"reset");CancelTap();rejectedDrags.Clear();touchOps.Clear();penId=-1;guardUntil=0;ignored.Clear();contacts.Clear();origins.Clear();
         active=-1;
         waiting=invalid=gesture=second=false;
         members=0;
     }
     public override void _Process(double delta)
     {
+        PollFilter();ScrollBrushList(delta);PollBrushSet();
         roundPenOptions.Visible=tip==Tip.Round;
-        squareOptions.Visible=tip==Tip.Square;airOptions.Visible=tip==Tip.Airbrush;
-        PollLayerLongPress();
+        squareOptions.Visible=tip==Tip.Square;airOptions.Visible=tip is Tip.Airbrush or Tip.GrainAir or Tip.CopicMarker or Tip.CopicBrush;materialOptions.Visible=tip!=Tip.Airbrush;
+        foreach(var (kind,panel) in decorPanels)panel.Visible=tip==kind;
+        saiOptions.Visible=tip==Tip.SaiWater;waterOptions.Visible=tip==Tip.Water;edgeOptions.Visible=tip==Tip.Outline;PollLayerLongPress();
         if(!suspended)diagnostics?.Beat();
         SampleFrame();
         PollPhoto();
@@ -43,15 +45,13 @@ public partial class Main
         if(!reportedFailure && diagnostics!=null && (diagnostics.Failure!=null || diagnostics.MarkerIssue!=null || diagnostics.Lost>0)){
             reportedFailure=true;status.Text="ログの記録に欠落があります。作品は保存できます";
         }
-        ulong now=Time.GetTicksMsec(); ApplyReady();
-        if(drawing && tip==Tip.Airbrush && now-lastAirMotion>=100 && now-lastAirHold>=33){
+        ulong now=Time.GetTicksMsec(); ApplyReady();PollCorrection(now);
+        if(drawing && (tip is Tip.Airbrush or Tip.GrainAir) && now-lastAirMotion>=100 && now-lastAirHold>=33){
             using var trace=diagnostics?.Use(strokeOp);
             Stroke(last,lastRadius,lastAirPressure);lastAirHold=now;
         }
         if(waiting && !second && now-release>=Double)ConfirmTap();
-        if(contacts.Count>0 && active<0 && !toolContact && !smoothDrag && !selectDrag && !invalid && now-down>=Hold){
-            invalid=true;diagnostics?.Write("tap_rejected",0,"hold");
-        }
+        PollFingerPicker(now);
     }
     private bool toolContact;
     private int previousNodeCount,previousNode;
@@ -59,7 +59,7 @@ public partial class Main
     private void ToolTouch(Vector2 position,bool releaseTool)
     {
         if(!toolContact){
-            if(!pickingColor && !CanPaint()){Result("rejected",BlockedLayer()??"blocked");invalid=true;return;}
+            if(!CaptionMode&&!pickingColor && !CanPaint()&&!CanSelectEffect()){Result("rejected",BlockedLayer()??"blocked");invalid=true;return;}
             previousNodeCount=nodes.Count;previousNode=activeNode;
             toolContact=true;
             Pointer(new InputEventMouseButton{ButtonIndex=MouseButton.Left,Pressed=true,Position=first});
@@ -71,6 +71,19 @@ public partial class Main
     }
     private void AbortGesture()
     {
+        CancelBrushDrag();
+        if(warpBaseline!=null||gridIndex>=0){
+            if(warpBaseline!=null){
+                gridPreview=warpBaseline;
+                if(regionShape.Selected==6){
+                    shift=initialShift;
+                    regionScaleX.SetValueNoSignal(startX);regionScaleY.SetValueNoSignal(startY);
+                    regionAngle.SetValueNoSignal(startAngle);
+                }
+            }
+            warpBaseline=null;gridIndex=-1;QueueRedraw();
+            diagnostics?.Write("grid_cancel",0,"interrupted");
+        }
         if(toolContact){
             if(bezMode && handle>=0 && handle<nodes.Count){
                 if(nodes.Count>previousNodeCount)nodes.RemoveAt(handle);else nodes[handle]=dragNode;
@@ -112,8 +125,8 @@ public partial class Main
         }
         touchOps.TryGetValue(id,out var op);
         using var trace=diagnostics?.Use(op);
-        if(!t.Pressed || t.Canceled)touchOps.Remove(id);
         try{ProcessContact(t,now,id);}catch(Exception ex){diagnostics?.Error("touch",ex);throw;}
+        finally{if(!t.Pressed||t.Canceled)touchOps.Remove(id);}
     }
     private void ProcessContact(InputEventScreenTouch t,ulong now,int id)
     {
@@ -136,6 +149,7 @@ public partial class Main
             {
                 diagnostics?.Write("input_ignored",0,"palm_guard");ignored.Add(id);GetViewport().SetInputAsHandled();return;
             }
+            EndFingerPicker(default,"multi");
             if(confirmed)FinishConfirmed();
             if(!View.HasPoint(t.Position))
             {
@@ -163,6 +177,8 @@ public partial class Main
             if(++members>3){invalid=true;diagnostics?.Write("tap_rejected",0,"too_many_contacts");}
             return;
         }
+        if(!t.Canceled&&contacts.ContainsKey(id)&&t.Position.DistanceTo(first)<=Move)PollFingerPicker(now);
+        if(pickerId==id)EndFingerPicker(t.Position,t.Canceled?"os_cancel":null);
         if(!contacts.Remove(id,out var old))return;
         GetViewport().SetInputAsHandled();
         if(t.Canceled){diagnostics?.Write("gesture_cancel",0,"os_cancel");AbortGesture();}
@@ -220,6 +236,10 @@ public partial class Main
             RecordPoint(6,d.Index,d.Position,d.Pressure,d.Tilt,(d.PenInverted?16:0)|(ignored.Contains(d.Index)?32:0)|(PenSignal(d)?64:0));
         if(ignored.Contains(d.Index)){GetViewport().SetInputAsHandled();return;}
         if(!contacts.TryGetValue(d.Index,out var old))return;
+        if(pickerId==d.Index){
+            contacts[d.Index]=d.Position;GetViewport().SetInputAsHandled();
+            PreviewFingerColor(d.Position);return;
+        }
         if(PenSignal(d) && penId<0 && !gesture && (members==1 || (palm.ButtonPressed && (d.PenInverted || d.Tilt.LengthSquared()>.0001f))))
         {
             CancelTap("pen_signal");
@@ -277,7 +297,8 @@ public partial class Main
             if(!drawing)return;
             active=d.Index;
         }
-        Stroke(SnapGuide((d.Position-Origin)/CanvasScale),Radius(d.Pressure),d.Pressure);
+        float force=InputPressure.Normalize(d.Pressure);
+        Stroke(SnapGuide((d.Position-Origin)/CanvasScale),Radius(force),force);
     }
     private readonly Dictionary<int,Vector2> origins=new();
 
@@ -328,20 +349,3 @@ public partial class Main
         status.Text=f.GetError()==Error.Ok?$"{timings.Count}件保存 {path}":"保存失敗";
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

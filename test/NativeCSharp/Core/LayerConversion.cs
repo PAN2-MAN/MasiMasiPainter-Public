@@ -8,9 +8,10 @@ internal static class LayerConversion
     {
         var src=layers[index];
         if(src.FolderId is Guid id && layers.Exists(p=>p.IsFolder && p.GroupId==id && p.Locked))return "folder_locked";
-        if(!merge)return src.Locked?"locked":!src.IsVector?"vector_required":null;
+        if(!merge)return src.Locked?"locked":!src.IsVector&&src.Caption==null&&!src.HasEffect?"vector_required":null;
         if(index==0)return "no_lower_layer";
         var lower=layers[index-1];
+        if(lower.Clipping||layers.Exists(l=>l!=src&&l.Clipping&&Paper.ClipBase(layers,layers.IndexOf(l))==src))return "clip_group";
         var visible=layers.FindAll(p=>!p.IsFolder && p.Visible &&
             !(p.FolderId is Guid parent && layers.Exists(f=>f.IsFolder && f.GroupId==parent && !f.Visible)));
         if(!visible.Contains(lower)||!visible.Contains(src)||lower.Locked||src.Locked||lower.FolderId!=src.FolderId)
@@ -25,11 +26,11 @@ internal static class LayerConversion
         Paper flat;
         if(merge){
             var lower=layers[index-1];
-            flat=Paper.Flatten(new[]{lower,src});
+            flat=Paper.Flatten(new[]{lower,src},keepOutline:true);
             flat.Name=lower.Name;
             layers.RemoveAt(index--);
         }else{
-            flat=new Paper(false,src.Width,src.Height){Name=src.Name,Visible=src.Visible,LayerOpacity=src.LayerOpacity,BlendMode=src.BlendMode};
+            flat=new Paper(false,src.Width,src.Height){Name=src.Name,Visible=src.Visible,LayerOpacity=src.LayerOpacity,Clipping=src.Clipping,BlendMode=src.BlendMode};
             foreach(var (key,pixels) in src.Pixels)flat.Pixels[key]=(uint[])pixels.Clone();
             flat.Dirty.UnionWith(flat.Pixels.Keys);
         }
@@ -68,18 +69,20 @@ internal static class LayerConversion
             case "restore" when removed!=null && removed.GroupId==id && target>=0 && target<=layers.Count && !layers.Exists(l=>l.GroupId==id):
                 layers.Insert(target,removed);removed=null;return target;
             case "folder" when target==index+1 && id!=Guid.Empty && !layers.Exists(l=>l.GroupId==id):
-                layers.Insert(target,new Paper{IsFolder=true,GroupId=id,Name="フォルダー",Journal=src.Journal});
+                layers.Insert(target,new Paper(false,src.Width,src.Height){IsFolder=true,GroupId=id,Name="フォルダー",Journal=src.Journal});
                 return target;
             case "attach" when !src.IsFolder && target>index && target<layers.Count &&
                 layers[target].IsFolder && layers[target].GroupId==id && src.FolderId!=id:
                 src.FolderId=id;break;
             case "detach" when target==index && src.FolderId==id:
                 src.FolderId=null;break;
+            case "clip" when !src.IsFolder && !src.IsVector && target is 0 or 1 && id==Guid.Empty && (target==0||Paper.ClipBase(layers,index)!=null):
+                src.Clipping=target==1;break;
+            case "alpha_lock" when !src.IsFolder && !src.IsVector && target is 0 or 1 && id==Guid.Empty:
+                src.AlphaLock=target==1;break;
             case "blend" when !src.IsFolder && target is >=0 and <=2 && (int)src.BlendMode!=target && id==Guid.Empty:
                 src.BlendMode=(LayerBlend)target;break;
             default:throw new System.IO.InvalidDataException("structure_invalid");
         }
         return index;
     }}
-
-

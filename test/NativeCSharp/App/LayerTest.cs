@@ -108,8 +108,7 @@ public partial class Main
             Check(tiles[(0,0)]!=tiles[(1,0)],"detach edited texture");
             UploadTiles(screen,new Rect2I(2,0,1,1));
             Check(tiles.ContainsKey((2,0)),"pan uploads");
-            GD.Print("S4 PASS");GetTree().Quit();
+            TestLayerMasks();GD.Print("S4 PASS");GetTree().Quit();
         }catch(Exception ex){GD.Print(ex);GetTree().Quit(1);}
     }
 }
-

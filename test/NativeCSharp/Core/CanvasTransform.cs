@@ -8,6 +8,7 @@ public sealed partial class Paper
     // A new layer keeps the original intact for document undo.
     public Paper TransformCanvas(CanvasTransform operation)
     {
+        if(HasEffect)return TransformEffect(operation);
         Vector2 Map(Vector2 p)=>operation switch{
             CanvasTransform.Clockwise=>new(Height-p.Y,p.X),
             CanvasTransform.Counterclockwise=>new(p.Y,Width-p.X),
@@ -15,7 +16,7 @@ public sealed partial class Paper
             _=>new(p.X,Height-p.Y)
         };
         bool rotate=operation is CanvasTransform.Clockwise or CanvasTransform.Counterclockwise;
-        var result=new Paper(IsVector,rotate?Height:Width,rotate?Width:Height){Name=Name,IsFolder=IsFolder,GroupId=GroupId,FolderId=FolderId,BlendMode=BlendMode,Visible=Visible,Locked=Locked,LayerOpacity=LayerOpacity};
+        var result=new Paper(IsVector,rotate?Height:Width,rotate?Width:Height){Frame=rotate&&Frame is {} grid?grid with{GapX=grid.GapY,GapY=grid.GapX,Columns=grid.Rows,Rows=grid.Columns,Strip=false}:Frame,Caption=Caption?.Transform(operation,Width,Height),Name=Name,IsFolder=IsFolder,GroupId=GroupId,FolderId=FolderId,Clipping=Clipping,AlphaLock=AlphaLock,BlendMode=BlendMode,Visible=Visible,Locked=Locked,LayerOpacity=LayerOpacity};
         if(IsVector){
             foreach(var s in shapes){
                 var pts=new List<InkPoint>();
@@ -35,6 +36,7 @@ public sealed partial class Paper
             result.Rebuild();return result;
         }
         foreach(var (key,data) in Pixels){
+            bodies.TryGetValue(key,out var mask);
             for(int i=0;i<data.Length;i++){
                 uint color=data[i];if(color==0)continue;
                 int x=key.x*Tile+i%Tile,y=key.y*Tile+i/Tile;
@@ -45,6 +47,10 @@ public sealed partial class Paper
                 var k=(u/Tile,v/Tile);
                 if(!result.Pixels.TryGetValue(k,out var dest))result.Pixels[k]=dest=new uint[Tile*Tile];
                 dest[v%Tile*Tile+u%Tile]=color;result.Dirty.Add(k);
+                if(mask?[i]==true){
+                    if(!result.bodies.TryGetValue(k,out var mapped))result.bodies[k]=mapped=new(Tile*Tile);
+                    mapped[v%Tile*Tile+u%Tile]=true;
+                }
             }
         }
         foreach(var path in Paths){
@@ -54,4 +60,3 @@ public sealed partial class Paper
         return result;
     }
 }
-

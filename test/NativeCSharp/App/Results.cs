@@ -18,6 +18,8 @@ public partial class Main
     private string? BlockedLayer()
     {
         if(paper.IsFolder)return "folder";
+        if(paper.HasEffect)return "effect_layer";
+        if(paper.Caption!=null)return "text_layer";
         if(paper.Locked)return "locked";
         if(!paper.Visible)return "hidden";
         if(paper.FolderId is Guid id){
@@ -30,6 +32,7 @@ public partial class Main
     }
     private void OnEdit(Paper? target,WorkHistory.ChangeInfo info,string direction)
     {
+        if(gridPreview!=null)ResetGrid();
         if(target!=null)icons.Remove(target);
         var log=diagnostics;
         if(log==null)return;
@@ -83,4 +86,3 @@ public partial class Main
         diagnostics?.Write("observed",0,FormattableString.Invariant($"revision={old.Revision}->{now.Revision} layer={old.Layer}->{now.Layer} selected={old.Selected}->{now.Selected} clips={old.Clips}->{now.Clips} zoom={old.Zoom}->{now.Zoom} offset={old.Offset.X},{old.Offset.Y}->{now.Offset.X},{now.Offset.Y} state_diff={old!=now}"));
     }
 }
-

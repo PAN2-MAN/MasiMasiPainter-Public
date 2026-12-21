@@ -150,12 +150,13 @@ public sealed partial class Paper
         }
     }
     // Even-odd coverage at pixel centers, independent of hole winding.
-    private void PaintRings(VectorShape s)
+    private void PaintRings(VectorShape s,Action<int,int,int>? spans=null)
     {
         // Rebuild owns fresh pixels. Opaque spans need no per-stroke blending snapshot.
         const int stride=(Limit+Tile-1)/Tile;
         var tiles=opacity==255 && IsVector ? new uint[stride*stride][] : null;
         void SpanRow(int y,int start,int end){
+            if(start>=end)return; if(spans!=null){spans(y,start,end);return;}
             if(tiles==null){WriteRow(y,start,end,Tip.Round);return;}
             while(start<end){
                 int xTile=start/Tile,yTile=y/Tile;

@@ -10,6 +10,7 @@ public partial class Main
         Size=new Vector2(1152,648);LayoutStudio();
         var c=View.GetCenter();
         void Touch(int id,bool state,Vector2 pos,ulong at)=>Contact(new InputEventScreenTouch{Index=id,Pressed=state,Position=pos},at);
+        if(InputPressure.Normalize(float.NaN)!=1||InputPressure.Normalize(2)!=1||InputPressure.Normalize(.25f)!=.25f||InputPressure.PenEvidence(1,0,false)||!InputPressure.PenEvidence(1,.2f,false))throw new System.Exception("pressure policy");
         void Slide(int id,Vector2 pos,float atPressure=.5f)=>Drag(new InputEventScreenDrag{Index=id,Position=pos,Pressure=atPressure});
         Touch(0,true,c,0);Touch(0,false,c,60);
         Touch(0,true,c,180);Touch(0,false,c,200);
@@ -58,7 +59,3 @@ public partial class Main
         GetTree().Quit(ok?0:1);
     }
 }
-
-
-
-

@@ -9,16 +9,16 @@ public sealed partial class Paper
         ? a[y%Tile*Tile+x%Tile] : 0;
 
     // The canvas edge bounds the fill just like an ink boundary.
-    public int FillConnected(int x,int y,uint color,int alpha,IReadOnlyList<Paper>? layers=null,int gap=0,bool vector=false)
+    public int FillConnected(int x,int y,uint color,int alpha,IReadOnlyList<Paper>? layers=null,int gap=0,bool vector=false,bool pixelGaps=true,bool multiGaps=true,bool curved=true)
     {
         if(IsVector)return NoFill("wrong_layer");
         if(alpha<=0)return NoFill("zero_opacity");
-        return Apply(Analyze(x,y,layers,gap,vector,default),color,alpha);
+        return Apply(Analyze(x,y,layers,gap,vector,default,pixelGaps,multiGaps,curved),color,alpha);
     }
     internal sealed record Plan(List<(int start,int stop,int row)> Runs,bool Blank);
     internal Paper Snapshot()
     {
-        var copy=new Paper(IsVector,Width,Height){Visible=Visible,BlendMode=BlendMode,LayerOpacity=LayerOpacity,Locked=Locked};
+        var copy=new Paper(IsVector,Width,Height){Clipping=Clipping,AlphaLock=AlphaLock,FolderId=FolderId,Visible=Visible,BlendMode=BlendMode,LayerOpacity=LayerOpacity,Locked=Locked};
         foreach(var pair in Pixels)copy.Pixels.Add(pair.Key,pair.Value);
         copy.Paths.AddRange(Paths);
         return copy;
@@ -26,10 +26,11 @@ public sealed partial class Paper
     // One reusable workspace. Concurrent analyses have exclusive ownership,
     // and GC may reclaim all bands when the workspace is idle.
     private static WeakReference<byte[][]>? idleBands;
-    internal Plan Analyze(int x,int y,IReadOnlyList<Paper>? layers,int gap,bool vector,System.Threading.CancellationToken token)
+    internal Plan Analyze(int x,int y,IReadOnlyList<Paper>? layers,int gap,bool vector,System.Threading.CancellationToken token,bool pixelGaps=true,bool multiGaps=true,bool curved=true)
     {
         token.ThrowIfCancellationRequested();
         if((uint)x>=Width || (uint)y>=Height)return new(new(),false);
+        if(layers!=null){foreach(var item in layers)if(item.Clipping){layers=ResolveClips(new(layers));break;}}
         // Resolve an empty color layer under a single visible ink layer once per fill.
         Paper? sole=null;
         if(layers!=null && layers.Count>1)
@@ -92,6 +93,14 @@ public sealed partial class Paper
         var faces=vector?new Faces():null;
         var walls=gap>0 || vector?Boundary(gap,faces,layers==null?null:
             new List<Paper>(layers).FindAll(l=>l.Visible && l.LayerOpacity>0),patches):null;
+        if(pixelGaps && gap>0 && target==0 && source is { IsVector:false, Paths.Count:0 })
+            source.PixelGaps(gap,walls!,patches,token,curved);
+        else if(pixelGaps && multiGaps && gap>0 && target==0 && source==null && layers!=null){
+            // Inspect candidate ends on each raster, checking both sides against visible ink.
+            foreach(var layer in layers)
+                if(layer.Visible && layer.LayerOpacity>0 && !layer.IsVector && layer.Paths.Count==0)
+                    layer.PixelGaps(gap,walls!,patches,token,curved,Read);
+        }
         var spans=new List<(int start,int stop,int row)>();
         var seeds=new Stack<(int,int)>();
         bool blank=Pixels.Count==0 && (walls==null || walls.Count==0);
@@ -257,8 +266,23 @@ public sealed partial class Paper
         if(IsVector)return NoFill("wrong_layer");
         if(alpha<=0 || plan.Runs.Count==0)return NoFill(alpha<=0?"zero_opacity":"empty_plan");
         var (spans,blank)=plan;
+        var weights=TransferWeights;
+        if(Region!=null){
+            var clipped=new List<(int start,int stop,int row)>();
+            foreach(var (lo,hi,y) in spans){
+                int x=lo;
+                while(x<=hi){
+                    while(x<=hi&&!Region[y*Width+x])x++;
+                    int left=x;
+                    while(x<=hi&&Region[y*Width+x])x++;
+                    if(x>left)clipped.Add((left,x-1,y));
+                }
+            }
+            if(clipped.Count==0)return NoFill("outside_selection");
+            spans=clipped;
+        }
         Begin(color,alpha);
-        if(alpha==255 && spans.Count==Height && spans.TrueForAll(s=>s.start==0 && s.stop==Width-1))
+        if(weights==null && !AlphaLock && alpha==255 && spans.Count==Height && spans.TrueForAll(s=>s.start==0 && s.stop==Width-1))
         {
             uint fill=rgb|0xff000000;
             int count=0;
@@ -289,7 +313,7 @@ public sealed partial class Paper
         const int columns=(Limit+Tile-1)/Tile;
         int[]? rows=null;
         uint[]? shared=null;
-        if(opacity==255 && spans.Count>=Tile){
+        if(weights==null&&!AlphaLock&&opacity==255 && spans.Count>=Tile){
             rows=new int[columns*columns];
             foreach(var (left,right,y) in spans)
                 for(int tx=(left+Tile-1)/Tile;tx<(right+1)/Tile;tx++)rows[y/Tile*columns+tx]++;
@@ -310,12 +334,13 @@ public sealed partial class Paper
                 col+=n;continue;
             }
             if(!Pixels.TryGetValue(key,out var data)){
+                if(AlphaLock){col+=n;continue;}
                 before![key]=EmptyTile;
                 Pixels[key]=data=new uint[Tile*Tile];
                 Dirty.Add(key);
             }
             int start=row%Tile*Tile+col%Tile;
-            if(blank)
+            if(weights==null&&blank&&!AlphaLock)
             {
                 if(!before!.ContainsKey(key)){before[key]=EmptyTile;Dirty.Add(key);}
                 data.AsSpan(start,n).Fill(rgb|((uint)opacity<<24));
@@ -323,7 +348,7 @@ public sealed partial class Paper
                 col+=n;
                 continue;
             }
-            if(opacity==255)
+            if(weights==null&&!AlphaLock&&opacity==255)
             {
                 uint solid=rgb|0xff000000u;
                 int delta=n-data.AsSpan(start,n).Count(solid);
@@ -337,7 +362,11 @@ public sealed partial class Paper
             bool saved=before!.ContainsKey(key);
             for(int i=start;i<start+n;i++)
             {
-                uint value=opacity==255?rgb|0xff000000u:Blend(data[i],false);
+                if(weights!=null){
+                    opacity=weights.TryGetValue(row*Width+col+i-start,out var weight)?(strokeOpacity*weight+8)/16:strokeOpacity;
+                    if(opacity==0)continue;
+                }
+                uint value=!AlphaLock&&opacity==255?rgb|0xff000000u:Blend(data[i],false);
                 if(value==data[i])continue;
                 if(!saved){saved=true;before[key]=data;Pixels[key]=data=(uint[])data.Clone();}
                 Dirty.Add(key);
@@ -351,18 +380,3 @@ public sealed partial class Paper
         return changed;
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

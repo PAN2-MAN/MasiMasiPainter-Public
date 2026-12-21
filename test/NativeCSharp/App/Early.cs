@@ -33,7 +33,7 @@ public partial class Main
     private void OnFatal(object sender,UnhandledExceptionEventArgs args){
         if(args.IsTerminating && args.ExceptionObject is Exception ex)diagnostics?.Fatal(ex);
     }
-    public override void _ExitTree(){AppDomain.CurrentDomain.UnhandledException-=OnFatal;CancelTap();EndLog();}
+    public override void _ExitTree(){SaveInputPreferences();SaveBrushPreferences();AppDomain.CurrentDomain.UnhandledException-=OnFatal;CancelTap();EndLog();}
 
     private readonly record struct FillInput(int X,int Y,int Gap,bool All,bool Geometry,int Layer,int Layers,long Revision,Guid Target);
     private FillInput preparedFill;
@@ -54,7 +54,7 @@ public partial class Main
     private void TraceFill(FillInput input,string route,uint color,int opacity)
     {
         bool stable=input.Revision==journal.Revision && input.Target==paper.GroupId && input.Layer==selected && input.Layers==layers.Count;
-        diagnostics?.Write("fill_v1",0,FormattableString.Invariant($"{input.Layer} {input.Layers} {input.X} {input.Y} {input.Gap} {input.All} {input.Geometry} {color} {opacity} {route} {stable}"));
+        diagnostics?.Write("fill_v4",0,FormattableString.Invariant($"{input.Layer} {input.Layers} {input.X} {input.Y} {input.Gap} {input.All} {input.Geometry} {color} {opacity} {route} {stable}"));
     }
     private void PrepareTap()
     {
@@ -88,7 +88,7 @@ public partial class Main
         bool geometry=preparedFill.Geometry;
         diagnostics?.Write("analysis_start",0,"raster");
         var target=paper.Snapshot();
-        var refs=all.ButtonPressed?VisibleLayers().ConvertAll(layer=>layer==paper?target:layer.Snapshot()):null;
+        var refs=all.ButtonPressed?Paper.RenderStack(layers).ConvertAll(layer=>layer==paper?target:layer.Snapshot()):null;
         stop=new();
         var token=stop.Token;
         analysis=Task.Run(()=>{
@@ -174,12 +174,3 @@ public partial class Main
         QueueRedraw();
     }
 }
-
-
-
-
-
-
-
-
-

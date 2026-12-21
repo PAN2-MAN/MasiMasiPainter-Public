@@ -71,9 +71,11 @@ public partial class Main
     {
         var compositionRow=Put(parent,new HBoxContainer());
         blend=Put(compositionRow,new OptionButton{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,ClipText=true});
-        clippingButton=Put(compositionRow,new Button{Text="クリップ",ToggleMode=true,Disabled=true,TooltipText="クリッピング（未実装）"});
-        alphaLockButton=Put(compositionRow,new Button{Text="αロック",ToggleMode=true,Disabled=true,TooltipText="アルファロック（未実装）"});
+        clippingButton=Put(compositionRow,new Button{Text="クリップ",ToggleMode=true,TooltipText="同じ階層の下地にクリッピング"});
+        alphaLockButton=Put(compositionRow,new Button{Text="αロック",ToggleMode=true,TooltipText="描画済みの透明度を保持"});
         foreach(string mode in new[]{"通常","乗算","スクリーン"})blend.AddItem(mode);
+        clippingButton.Pressed+=()=>LayerSetting("clip",()=>Structure("clip",paper.Clipping?0:1,Guid.Empty));
+        alphaLockButton.Pressed+=()=>LayerSetting("alpha_lock",()=>Structure("alpha_lock",paper.AlphaLock?0:1,Guid.Empty));
         blend.ItemSelected+=i=>LayerSetting("blend="+i,()=>{if(!paper.IsFolder && (int)paper.BlendMode!=i)Structure("blend",(int)i,Guid.Empty);});
         blend.Select((int)paper.BlendMode);
         var opacityRow=Put(parent,new HBoxContainer());
@@ -87,6 +89,7 @@ public partial class Main
         var vector=Btn(addRow,"＋ベクター",()=>LayerChange(()=>{int from=selected;AddVector();TraceReplayLayer("add",from);}));
         vector.TooltipText="ベクターレイヤーを追加";
         foreach(var button in new[]{normal,animation,vector}){button.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;button.ClipText=true;}
+        Btn(parent,"＋調整レイヤー",AddStackAdjustment);
         Btn(parent,"合成",MergeCurrent).TooltipText="下の層と結合";
     }
     private void AddLayerControls(Node parent)
@@ -131,8 +134,9 @@ public partial class Main
             Result("rejected",reason);
             status.Text=reason switch{
                 "folder_locked"=>"フォルダーがロックされています",
+                "clip_group"=>"クリッピングを解除するか下地から順に結合してください",
                 "blend_requires_background"=>"下地の色に依存するため、最下層から順に結合してください",
-                "vector_required"=>"ベクター層を選んでください",
+                "vector_required"=>"ベクターまたは文字レイヤーを選んでください",
                 "locked"=>"レイヤーがロックされています",
                 _=>"同じ階層の表示中・ロック解除済みの2層を選んでください"};
             return;
@@ -160,6 +164,9 @@ public partial class Main
         if(layerVisible==null)return;
         syncing=true;
         blend.Select((int)paper.BlendMode);blend.Disabled=paper.IsFolder;
+        clippingButton.Disabled=paper.IsFolder||paper.IsVector||(!paper.Clipping&&Paper.ClipBase(layers,selected)==null);
+        alphaLockButton.Disabled=paper.IsFolder||paper.IsVector;
+        clippingButton.SetPressedNoSignal(paper.Clipping);alphaLockButton.SetPressedNoSignal(paper.AlphaLock);
         layerAlpha.Editable=!paper.IsFolder;
         layerVisible.ButtonPressed=paper.Visible;
         layerLocked.ButtonPressed=paper.Locked;layerAlpha.Value=paper.LayerOpacity*100;layerPercent.Text=$"{layerAlpha.Value:0}%";
@@ -224,5 +231,3 @@ public partial class Main
         return ImageTexture.CreateFromImage(image);
     }
 }
-
-

@@ -1,0 +1,71 @@
+using System;
+using Godot;
+using MasiMasiPainter.Core;
+namespace MasiMasiPainter.App;
+public partial class Main
+{
+    private void TestLayerMasks(){
+        void Check(bool ok,string msg){if(!ok)throw new Exception("R08 "+msg);}
+        var bottom=new Paper(false,256,128);
+        var top=new Paper(false,256,128);
+        layers.Clear();layers.Add(bottom);layers.Add(top);selected=1;
+        journal.Clear();RefreshLayers();
+        testFolder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"R08",Guid.NewGuid().ToString("N"));
+        StartLog();
+        bottom.Begin(255,128);bottom.Line(20,20,5,50,20,5,Tip.Round);bottom.End();
+        top.FillConnected(0,0,0xff00,255);
+        clippingButton.EmitSignal(Button.SignalName.Pressed);
+        Check(top.Clipping,"clip");
+        var flat=CompositeView(Paper.RenderStack(layers));
+        Check(flat.At(20,20)==0x8000ff00&&flat.At(0,0)==0,"half edge");
+        Check(Paper.SampleStack(layers,20,20)==flat.At(20,20),"pick");
+        var png=Paper.FlattenWhite(layers);
+        Check(png[(20*256+20)*4+1]==255&&png[(20*256+20)*4]==127&&png[0]==255,"png");
+        var paint=new Paper(false,256,128);
+        Check(paint.FillConnected(20,20,255,255,layers)==bottom.Pixels[(0,0)].AsSpan().Count(0x800000ffu),"clip fill references");
+        top.LayerOpacity=.5f;
+        var extra=new Paper(false,256,128){Clipping=true,BlendMode=LayerBlend.Multiply};
+        extra.FillConnected(0,0,0,255);
+        Check(Paper.Flatten(new[]{bottom,top,extra}).At(20,20)==0x80000000,"stack blend");
+        top.LayerOpacity=1;
+        History(false);Check(!top.Clipping,"undo clip");
+        History(true);Check(top.Clipping,"redo clip");
+        selected=0;RefreshLayers();
+        alphaLockButton.EmitSignal(Button.SignalName.Pressed);
+        Check(bottom.AlphaLock&&clippingButton.Disabled,"alpha");
+        bottom.Begin(0xff0000,255);bottom.Line(10,20,20,80,20,20,Tip.Round);bottom.End();
+        Check(bottom.At(20,20)==0x80ff0000&&bottom.At(70,20)==0,"brush");
+        Check(bottom.FillConnected(0,0,255,255)==0,"blank fill");
+        Check(bottom.FillConnected(20,20,255,255)>0&&bottom.At(20,20)==0x800000ff,"fill");
+        bottom.SelectRegion("opaque");PaintSelection(true);Check(bottom.At(20,20)==0x800000ff,"erase");
+        using var stream=new System.IO.MemoryStream();
+        Paper.SaveWork(stream,layers,selected);stream.Position=0;
+        var restored=Paper.LoadWork(stream,out int version);
+        Check(version==9&&restored.layers[0].AlphaLock&&restored.layers[1].Clipping,"work");
+        flat=CompositeView(Paper.RenderStack(layers));
+        top.Begin(0xff0000,255);top.Line(20,20,2,22,20,2,Tip.Round);top.End();
+        Check(CompositeView(Paper.RenderStack(layers)).At(20,20)==0x80ff0000,"refresh");
+        selected=0;RefreshLayers();
+        TransferRegion("copy");TransferRegion("cut");TransferRegion("move",7,0);
+        Check(!PrepareGrid()&&bottom.At(20,20)==0x800000ff,"locked transfer");
+        TransferRegion("paste");
+        Check(layers.Count==3&&selected==1&&paper.At(20,20)==0x800000ff&&!paper.AlphaLock,"paste above");
+        History(false);Check(layers.Count==2&&paper==bottom,"undo paste");
+        History(true);Check(layers.Count==3&&paper.At(20,20)==0x800000ff,"redo paste");
+        TransferRegion("cut");Check(paper.At(20,20)==0,"cut");
+        History(false);Check(paper.At(20,20)==0x800000ff,"undo cut");
+        History(false);Check(layers.Count==2,"undo layer");
+        bottom.Visible=false;
+        Check(Paper.SampleStack(layers,20,20)==0&&Paper.FlattenWhite(layers).Length==256*128*4,"hidden");
+        var folder=new Paper(false,256,128){IsFolder=true};
+        layers.Add(folder);top.FolderId=bottom.FolderId=folder.GroupId;
+        Check(Paper.FolderClip(layers,folder)==null,"hidden clip base");
+        bottom.Visible=true;var clip=Paper.FolderClip(layers,folder)!;
+        Check(clip.Ink[(20-clip.Top)*clip.W+20-clip.Left]==0x80ff0000,"clip folder");
+        selected=2;RefreshLayers();folder.Locked=true;
+        TransferRegion("copy");TransferRegion("paste");Check(layers.Count==3,"locked folder");
+        folder.Locked=false;TransferRegion("paste");
+        Check(paper.Width==256&&paper.Height==128&&paper.FolderId==folder.GroupId,"folder size");
+        EndLog();GD.Print("R08 PASS ",testFolder);
+    }
+}

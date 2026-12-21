@@ -11,13 +11,30 @@ public sealed partial class Paper
     {
         using var zip=new GZipStream(stream,CompressionLevel.Fastest,true);
         using var w=new BinaryWriter(zip);
-        w.Write("MMP");w.Write(7);w.Write(layers[0].Width);w.Write(layers[0].Height);w.Write(layers.Count);w.Write(selected);
+        bool withBodies=false;foreach(var layer in layers)withBodies|=layer.bodies.Count!=0;
+        bool flags=false;foreach(var layer in layers)flags|=layer.Clipping||layer.AlphaLock;
+        bool text=false;foreach(var l in layers)text|=l.Caption!=null;
+        bool frames=false;foreach(var l in layers)frames|=l.Frame!=null;
+        bool stack=false;foreach(var l in layers)stack|=l.StackFilter!=null;
+        bool effects=false;foreach(var layer in layers)effects|=layer.HasEffect;
+        effects|=stack;frames|=effects;text|=frames;flags|=text;withBodies|=flags;
+        w.Write("MMP");w.Write(stack?14:effects?13:frames?11:text?10:flags?9:withBodies?8:7);w.Write(layers[0].Width);w.Write(layers[0].Height);w.Write(layers.Count);w.Write(selected);
         foreach(var l in layers)
         {
             w.Write(l.IsVector);w.Write(l.Name);w.Write(l.Visible);w.Write(l.Locked);w.Write(l.LayerOpacity);
             w.Write(l.IsFolder);w.Write(l.GroupId.ToByteArray());w.Write(l.FolderId.HasValue);
             if(l.FolderId.HasValue)w.Write(l.FolderId.Value.ToByteArray());
             w.Write((int)l.BlendMode);
+            if(flags){w.Write(l.Clipping);w.Write(l.AlphaLock);}
+            if(text){w.Write(l.Caption!=null);l.Caption?.Save(w);}
+            if(frames){
+                w.Write(l.Frame!=null);
+                if(l.Frame is {} f){
+                    w.Write(f.Columns);w.Write(f.Rows);w.Write(f.Margin);w.Write(f.GapX);w.Write(f.GapY);
+                    w.Write(f.Stroke);w.Write(f.White);w.Write(f.Color);w.Write(f.Strip);
+                }
+            }
+            if(stack)w.Write(l.StackFilter?.Encode()??"");
             if(l.IsVector)
             {
                 w.Write(l.Shapes.Count);
@@ -42,14 +59,22 @@ public sealed partial class Paper
                 }
                 continue;
             }
-            w.Write(l.Pixels.Count);
-            foreach(var (k,data) in l.Pixels){w.Write(k.x);w.Write(k.y);w.Write(MemoryMarshal.AsBytes(data.AsSpan()));}
-            w.Write(l.Paths.Count);
-            foreach(var path in l.Paths)
+            var source=l.Original??l;
+            w.Write(source.Pixels.Count);
+            foreach(var (k,data) in source.Pixels){w.Write(k.x);w.Write(k.y);w.Write(MemoryMarshal.AsBytes(data.AsSpan()));}
+            if(withBodies){
+                w.Write(source.bodies.Count);
+                foreach(var (key,mask) in source.bodies){
+                    w.Write(key.Item1);w.Write(key.Item2);w.Write(CollectionsMarshal.AsBytes(mask));
+                }
+            }
+            w.Write(source.Paths.Count);
+            foreach(var path in source.Paths)
             {
                 w.Write(path.Count);
                 for(int i=0;i<path.Count;i++){w.Write(path[i].X);w.Write(path[i].Y);w.Write(path.Radius(i));}
             }
+            if(effects)l.SaveEffect(w);
         }
         w.Write(0x454e44);
     }
@@ -62,7 +87,7 @@ public sealed partial class Paper
         int Count(int max=1000000){int n=r.ReadInt32();return (uint)n<=max?n:throw new InvalidDataException();}
         float Number(float limit=100000){float n=r.ReadSingle();return Math.Abs(n)<=limit?n:throw new InvalidDataException();}
         string magic=r.ReadString();version=r.ReadInt32();
-        if(magic!="MMP" || version<1 || version>7)throw new InvalidDataException("未対応の作品形式");
+        if(magic!="MMP" || version<1 || version>14)throw new InvalidDataException("未対応の作品形式");
         int width=r.ReadInt32(),height=version>=7?r.ReadInt32():width;
         if(width<1 || height<1 || width>Limit || height>Limit || version<7 && width!=Size)throw new InvalidDataException("未対応のキャンバスサイズ");
         int count=Count(1024),selected=Count(count-1);
@@ -74,8 +99,23 @@ public sealed partial class Paper
                 l.IsFolder=r.ReadBoolean();l.GroupId=new Guid(r.ReadBytes(16));
                 if(r.ReadBoolean())l.FolderId=new Guid(r.ReadBytes(16));
                 l.BlendMode=(LayerBlend)Count(2);
+                if(version>=9){l.Clipping=r.ReadBoolean();l.AlphaLock=r.ReadBoolean();if(l.IsFolder&&(l.Clipping||l.AlphaLock)||l.IsVector&&(l.AlphaLock||l.Clipping))throw new InvalidDataException("レイヤー属性が不正です");}
+            }
+            if(version>=10&&r.ReadBoolean()){
+                if(l.IsFolder||l.IsVector)throw new InvalidDataException("文字レイヤーが不正です");
+                l.Caption=TextSpec.Read(r);
+            }
+            if(version>=11&&r.ReadBoolean()){
+                var f=new ComicGrid(Count(12),Count(12),Count(4500),Count(1000),Count(1000),Count(100),r.ReadBoolean(),r.ReadUInt32(),r.ReadBoolean());
+                if(l.IsFolder||l.IsVector||l.Caption!=null||f.Columns<1||f.Rows<1||f.Strip&&(f.Columns!=1||f.Rows is <3 or >6))throw new InvalidDataException("コマ設定が不正です");
+                l.Frame=f;
+            }
+            if(version>=14){
+                string code=r.ReadString();
+                if(code.Length>0){if(l.IsVector||l.IsFolder||l.Caption!=null||l.Frame!=null)throw new InvalidDataException("adjustment_layer");l.StackFilter=RasterFilter.Decode(code.Split(' '));}
             }
             result.Add(l);
+            
             if(l.IsVector)
             {
                 int objects=Count();
@@ -112,6 +152,15 @@ public sealed partial class Paper
                 var key=(Count(last),Count(last));var data=new uint[Tile*Tile];
                 zip.ReadExactly(MemoryMarshal.AsBytes(data.AsSpan()));l.Pixels.Add(key,data);l.Dirty.Add(key);
             }
+            if(version>=8){
+                int entries=Count(tiles);
+                for(int j=0;j<entries;j++){
+                    var key=(Count(last),Count(last));
+                    var mask=new System.Collections.BitArray(Tile*Tile);
+                    zip.ReadExactly(CollectionsMarshal.AsBytes(mask));
+                    if(!l.Pixels.ContainsKey(key)||!l.bodies.TryAdd(key,mask))throw new InvalidDataException();
+                }
+            }
             int paths=Count();
             for(int j=0;j<paths;j++)
             {
@@ -119,6 +168,7 @@ public sealed partial class Paper
                 for(int k=0;k<n;k++){path.Add(new(Number(),Number()));path.Radii.Add(Number());}
                 l.Paths.Add(path);
             }
+            if(version>=12)result[i]=l.ReadEffect(r,version);
         }
         if(r.ReadInt32()!=0x454e44 || zip.ReadByte()!=-1)throw new InvalidDataException();
         return (result,selected);
@@ -126,7 +176,9 @@ public sealed partial class Paper
 
     public static byte[] FlattenWhite(IEnumerable<Paper> layers)
     {
-        var flat=Flatten(layers);
+        var items=layers as List<Paper>??new(layers);
+        var shown=RenderStack(items);
+        var flat=shown.Count==0&&items.Count>0?new Paper(false,items[0].Width,items[0].Height):Flatten(shown);
         int width=flat.Width,height=flat.Height;
         var data=new byte[width*height*4];Array.Fill(data,(byte)255);
         foreach(var (key,pixels) in flat.Pixels)
@@ -139,7 +191,4 @@ public sealed partial class Paper
         return data;
     }
 }
-
-
-
 

@@ -53,6 +53,14 @@ public partial class Main
         listParent.MoveChild(folderActions,layerRows.GetIndex());
         Btn(folderActions,"フォルダに収納",ShowFolderChoices);
         Btn(folderActions,"レイヤー変換",()=>{conversionMenu.Position=(Vector2I)folderActions.GetGlobalRect().End;conversionMenu.Popup();});
+        BuildFilters();
+        Btn(folderActions,"フィルター",()=>{
+            if(folderSelection.Count!=1||!folderSelection.Contains(paper)){
+                status.Text="対象の通常レイヤーを1枚選んでください";Result("rejected","filter_selection");return;
+            }
+            EndLayerSelection();OpenFilters();
+        });
+        SetupEffectMenu();
         Btn(folderActions,"フォルダー追加",()=>{Structure("folder",selected+1,Guid.NewGuid());EndLayerSelection();});
         Btn(folderActions,"選択終了",EndLayerSelection);
         folderMenu=new PopupMenu();AddChild(folderMenu);

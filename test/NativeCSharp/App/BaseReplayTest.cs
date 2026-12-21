@@ -29,6 +29,22 @@ public partial class Main
             if(paper.At(3000,2500)!=0 || journal.UndoCount!=0 || selected!=1)throw new Exception("reopen");
             ink.Color=Colors.Blue;Dot(4000);Click("取り消し");Click("やり直し");
             SaveWorkFile(false);SaveWorkFile(false);
+            StartRegion("通常選択");regionShape.Selected=0;
+            using(diagnostics!.Use(diagnostics.Begin("attempt","lasso")))
+                SetRegion("replace",new(){new(100,100,1,1),new(180,100,1,1),new(100,180,1,1)});
+            using(diagnostics.Use(diagnostics.Begin("attempt","selection_fill")))PaintSelection(false);
+            if((paper.At(139,140)>>24) is 0 or 255)throw new Exception("lasso edge");
+            regionShape.Selected=6;regionAngle.Value=23;
+            if(!PrepareGrid())throw new Exception("grid");
+            using(diagnostics.Use(diagnostics.Begin("attempt","preview_copy")))TransferRegion("copy");
+            ApplyGrid();
+            using(diagnostics.Use(diagnostics.Begin("attempt","paste")))TransferRegion("paste",200,0);
+            if(selected!=2||paper.At(330,130)==0)throw new Exception("paste AA");
+            regionShape.Selected=0;
+            using(diagnostics.Use(diagnostics.Begin("attempt","lasso")))
+                SetRegion("replace",new(){new(300,100,1,1),new(380,100,1,1),new(300,180,1,1)});
+            using(diagnostics.Use(diagnostics.Begin("attempt","move")))TransferRegion("move",128,0);
+            if(paper.At(458,130)==0)throw new Exception("move AA");
             var copies=Directory.GetFiles(ReplayBase.Folder(WorkRoot,workName),"*.mmp");
             if(copies.Length!=1)throw new Exception("snapshot reuse");
             diagnostics!.Begin("export_start","current=True saved_work=True bases=True lost=0");
@@ -44,10 +60,10 @@ public partial class Main
             RasterReplay? replay=null,without=null;
             void Check(){
                 if(replay==null)return;
-                if(!replay.Ready || replay.Layers.Count!=2 || replay.Selected!=1 ||
-                    replay.Canvas.At(2000,2500)!=Colors.Red.ToAbgr32() ||
-                    replay.Canvas.At(3000,2500)!=(session==2?Colors.Green.ToAbgr32():0) ||
-                    replay.Canvas.At(4000,2500)!=(session==3?Colors.Blue.ToAbgr32():0))
+                if(!replay.Ready || replay.Layers.Count!=(session==3?3:2) || replay.Selected!=(session==3?2:1) ||
+                    replay.Layers[1].At(2000,2500)!=Colors.Red.ToAbgr32() ||
+                    replay.Layers[1].At(3000,2500)!=(session==2?Colors.Green.ToAbgr32():0) ||
+                    replay.Layers[1].At(4000,2500)!=(session==3?Colors.Blue.ToAbgr32():0))
                     throw new Exception("session "+session+" "+replay.Problem);
                 if(session>1 && without!.Problem!="snapshot_required")throw new Exception("missing base");
             }

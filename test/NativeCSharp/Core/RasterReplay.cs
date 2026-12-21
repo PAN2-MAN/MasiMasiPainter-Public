@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace MasiMasiPainter.Core;
 
 // Reconstruct committed raster and vector strokes, never feed raw screen points a second time.
-public sealed class RasterReplay
+public sealed partial class RasterReplay
 {
     private readonly System.Collections.Generic.List<Paper> layers=new(){new()};
     public System.Collections.Generic.IReadOnlyList<Paper> Layers=>layers;
@@ -68,11 +68,20 @@ public sealed class RasterReplay
     public int SmoothEdits {get;private set;}
     public int Samples {get;private set;}
     public int Contacts {get;private set;}
-    public bool Ready=>!vectorAction && !cutting && !pasting && smoothing==0 &&!needOpen && erasePoints.Count==0 && !needLoad && !needLoaded && expectedHistory.Count==0 && refusal==0 && pendingLayerDelta==0 && nextLayer<0 && waitingTap==0 && fillOp==0 && Problem=="" && blank && (closed || snapshot) && op==0 && (VectorErases>0 || Strokes>0 || Fills>0 || Refusals>0 || PropertyChanges>0 || Undos+Redos>0 || Pastes>0 || Cuts>0);
+    private readonly System.Collections.Generic.List<InkPoint> tonePoints=new();
+    private long toneId;
+    private int toneSize;
+    private ScreenTone? tone;
+    private InkStyle toneInk;
+    private bool toneDelta;
+    public int Tones{get;private set;}
+    public bool Ready=>previewGrid.Count==0&&selectionPoints.Count==0&&regionDelta==null&&tone==null&&!vectorAction && !cutting && !pasting && smoothing==0 &&!needOpen && erasePoints.Count==0 && !needLoad && !needLoaded && expectedHistory.Count==0 && refusal==0 && pendingLayerDelta==0 && nextLayer<0 && waitingTap==0 && fillOp==0 && Problem=="" && blank && (closed || snapshot) && op==0 && (Tones>0||VectorErases>0 || Strokes>0 || Fills>0 || Refusals>0 || PropertyChanges>0 || Undos+Redos>0 || Pastes>0 || Cuts>0);
     private bool snapshot,blank,closed,points,changed,started;
     private long next=1,op;
     private float x,y,r;
     private Tip tip;
+    private string? rawHeldBrush;
+    private int replacementLeft=-1;
     private StampPath? stamps;
     private RoundPenPath? roundPen;
     private AirbrushPath? airPath;
@@ -118,6 +127,7 @@ public sealed class RasterReplay
                 Require(k is >=1 and <=9,"point_kind");
                 if(k!=8)continue;
                 Require(op!=0 && key==op && BinaryPrimitives.ReadInt32LittleEndian(b[60..])==Selected,"point_owner");
+                if(replacementLeft>=0)Require(replacementLeft-->0,"hold_extra");
                 Draw(BinaryPrimitives.ReadSingleLittleEndian(b[32..]),BinaryPrimitives.ReadSingleLittleEndian(b[36..]),BinaryPrimitives.ReadSingleLittleEndian(b[52..]),BinaryPrimitives.ReadSingleLittleEndian(b[40..]));
             }
             return;
@@ -134,6 +144,12 @@ public sealed class RasterReplay
             Require(key==opening && kind=="result" && detail==$"loaded reason=work_file revision={Canvas.Journal.Revision}","snapshot_result");
             needLoaded=false;
         }
+        if(regionDelta!=null){
+            Require(kind=="data_change"&&key==regionOp&&detail==regionDelta,"region_delta");
+            regionDelta=null;return;
+        }
+        if(previewGrid.Count>0)Require(key==regionOp&&kind is "preview_grid_v1" or "preview_copy_v1" or "preview_copy_v2" or "transform_apply_v2","preview_incomplete");
+        if(selectionPoints.Count>0)Require(key==regionOp&&kind is "select_points_v1" or "select_apply_v1" or "select_apply_v2" or "select_apply_v3" or "select_apply_v4","selection_incomplete");
         if(expectedHistory.Count!=0){
             var expected=expectedHistory.Dequeue();
             Require(key==historyOp && kind==expected.kind && detail==expected.detail,"history_mismatch");
@@ -153,7 +169,7 @@ public sealed class RasterReplay
             return;
         }
         if(refusal!=0){
-            Require(kind=="result" && key==refusal && detail.StartsWith($"rejected reason={Blocked} revision=",StringComparison.Ordinal),"refusal_mismatch");
+            Require(kind=="result" && key==refusal && detail.StartsWith($"rejected reason={(Canvas.HasEffect?"effect_layer":Blocked)} revision=",StringComparison.Ordinal),"refusal_mismatch");
             Refusals++;refusal=0;
         }else if(kind=="result" && (detail.StartsWith("rejected reason=locked ") || detail.StartsWith("rejected reason=hidden ")))
             throw new InvalidDataException("unverified_refusal");
@@ -166,6 +182,51 @@ public sealed class RasterReplay
         if(cutting)Require(kind==(cutSuccess && cutDelta!=null?"data_change":"cut_end_v1"),"cut_incomplete");
         if(vectorAction)Require(kind==(actionDelta==null?"vector_action_end_v1":"data_change"),"action_incomplete");
         switch(kind){
+            case "gradient_apply_v1":case "filter_apply_v1":case "frame_action_v1":case "comic_edit_v1":case "folder_copy_v1":case "preview_grid_v1":case "preview_copy_v1":case "preview_copy_v2":case "transform_apply_v2":case "select_points_v1":case "select_apply_v1":case "select_apply_v2":case "select_apply_v3":case "select_apply_v4":case "selection_paint_v1":case "raster_clip_v1":case "region_move_v1":case "raster_paste_v1":
+                ReplayRegion(kind,detail,key);break;
+            case "comic_grid_v1":{
+                var a=detail.Split(' ');
+                Require(a.Length==10&&key>0&&identified&&op==0&&fillOp==0&&layers.Count<100,"comic_target");
+                int N(int i)=>int.Parse(a[i],CultureInfo.InvariantCulture);
+                var comicId=Guid.ParseExact(a[0],"N");
+                var grid=new ComicGrid(N(1),N(2),N(3),N(4),N(5),N(6),bool.Parse(a[7]),uint.Parse(a[8],CultureInfo.InvariantCulture),bool.Parse(a[9]));
+                var page=grid.Create(Canvas.Width,Canvas.Height);
+                Require(page!=null&&comicId!=Guid.Empty&&!layers.Exists(l=>l.GroupId==comicId),"comic_invalid");
+                page!.GroupId=comicId;page.Journal=Canvas.Journal;page.FolderId=Canvas.IsFolder?Canvas.GroupId:Canvas.FolderId;
+                LayerHistory.Change(layers,Canvas.Journal,()=>Selected,i=>{Selected=i;removed=null;},()=>{
+                    int index=Selected+(Canvas.IsFolder?0:1);layers.Insert(index,page);if(index==Selected)Selected++;
+                });
+                pendingLayerDelta=layerOperation=key;nextLayer=0;PropertyChanges++;break;
+            }
+            case "text_start":break;
+            case "text_commit":throw new InvalidDataException("text_excluded");
+            case "stack_filter_v1":{
+                Require(key>0&&identified&&op==0&&fillOp==0&&Blocked==null,"stack_filter_target");
+                var parts=detail.Split(' ',3);
+                var spec=RasterFilter.Decode(parts[2].Split(' '));
+                var old=Canvas;
+                LayerHistory.Change(layers,old.Journal,()=>Selected,i=>{Selected=i;removed=null;},()=>{
+                    if(parts[0]=="add"){
+                        var next=new Paper(false,old.Width,old.Height){GroupId=Guid.ParseExact(parts[1],"N"),Name="調整レイヤー",FolderId=old.FolderId,StackFilter=spec,Journal=old.Journal};
+                        layers.Insert(++Selected,next);
+                    }else{
+                        Require(parts[0]=="edit"&&parts[1]==old.GroupId.ToString("N")&&old.StackFilter!=null,"stack_filter_target");
+                        var next=old.Duplicate();next.Name=old.Name;next.GroupId=old.GroupId;next.StackFilter=spec;next.Journal=old.Journal;
+                        layers[Selected]=next;
+                    }
+                });
+                pendingLayerDelta=layerOperation=key;nextLayer=0;PropertyChanges++;break;
+            }
+            case "effect_v1":{
+                Require(key>0&&identified&&op==0&&fillOp==0&&Blocked==null&&!Canvas.IsVector&&Canvas.Frame==null&&Canvas.Caption==null,"effect_target");
+                var src=Canvas;
+                var next=detail.StartsWith("filter ",StringComparison.Ordinal)?
+                    src.AdjustFilter(RasterFilter.Decode(detail[7..].Split(' ')),null,default):src.ModifyEffect(detail);
+                Require(next!=src,"effect_unchanged");
+                next.Journal=src.Journal;
+                LayerHistory.Change(layers,src.Journal,()=>Selected,i=>{Selected=i;removed=null;},()=>layers[Selected]=next);
+                pendingLayerDelta=layerOperation=key;nextLayer=0;PropertyChanges++;break;
+            }
             case "structure_v1":{
                 var a=detail.Split(' ');
                 Require(key>0 && identified && op==0 && fillOp==0 && waitingTap==0 && a.Length==5 &&
@@ -403,7 +464,7 @@ public sealed class RasterReplay
                 int sx=int.Parse(a[0][2..]),sy=int.Parse(a[1][2..]);
                 Require(sx>=0 && sy>=0 && sx<Canvas.Width && sy<Canvas.Height,"sample_position");
                 uint color=0;
-                foreach(var item in layers)if(Visible(item))color=Paper.Composite(color,item.At(sx,sy),item.LayerOpacity,item.BlendMode);
+                color=Paper.SampleStack(layers,sx,sy);
                 Require(a[2]==$"color={color:X8}","sample_color");Samples++;break;
             }
             case "history_v1":ReplayHistory(detail,key);break;
@@ -428,7 +489,7 @@ public sealed class RasterReplay
                 Require(Canvas.IsVector==(kind=="vector_props_v1"),"property_type");LayerProperties(detail,key);break;
             case "vector_block_v1":case "raster_block_v1":
                 Require(Canvas.IsVector==(kind=="vector_block_v1"),"block_type");
-                Require(key>0 && identified && Blocked!=null && op==0 && fillOp==0 && detail==$"{Selected} {Canvas.GroupId:N}","refusal_target");
+                Require(key>0 && identified && (Blocked!=null||Canvas.HasEffect) && op==0 && fillOp==0 && detail==$"{Selected} {Canvas.GroupId:N}","refusal_target");
                 refusal=key;break;
             case "vector_layer_v1":case "raster_layer_v1":LayerAction(detail,key,kind=="vector_layer_v1");break;
             case "data_change" when pendingLayerDelta!=0:
@@ -455,14 +516,53 @@ public sealed class RasterReplay
             case "erase_end_v1":
                 Require(key==op && erasePoints.Count>0,"erase_end");
                 FinishVectorEdit(detail,true);eraseEnded=true;break;
+            case "tone_v1":{
+                Require(tone==null&&blank&&Blocked==null&&!Canvas.IsVector&&op==0&&fillOp==0&&key>0,"tone_origin");
+                var fields=detail.Split(' ');
+                Require(fields.Length==7,"tone_format");
+                int ReadInt(int i)=>int.Parse(fields[i],CultureInfo.InvariantCulture);
+                int shape=ReadInt(1),count=ReadInt(2),density=ReadInt(3);
+                toneSize=ReadInt(6);
+                Require(ReadInt(0)==Selected&&shape is >=0 and <6&&count is >=1 and <=1000&&density is >=0 and <=100&&toneSize is >=3 and <=1000000,"tone_range");
+                tone=new ScreenTone(Canvas.Width,Canvas.Height,count,density,shape);
+                toneInk=new(uint.Parse(fields[4],CultureInfo.InvariantCulture),byte.Parse(fields[5],CultureInfo.InvariantCulture),Tip.Round,1,0);
+                toneId=key;toneDelta=false;tonePoints.Clear();break;
+            }
+            case "tone_points":{
+                Require(tone!=null&&key==toneId&&detail.Length<=684,"tone_packet");
+                var bytes=Convert.FromBase64String(detail);
+                Require(bytes.Length==Math.Min(64,toneSize-tonePoints.Count)*8&&bytes.Length>0,"tone_length");
+                for(int i=0;i<bytes.Length;i+=8){
+                    float tx=BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(i)),ty=BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(i+4));
+                    Require(Math.Abs(tx)<=100000&&Math.Abs(ty)<=100000,"tone_coordinate");
+                    tonePoints.Add(new(tx,ty,1,1));
+                }
+                break;
+            }
+            case "data_change" when tone!=null:
+                Require(key==toneId&&!toneDelta&&detail.Contains("kind=raster ")&&detail.Contains("direction=edit "),"tone_delta");toneDelta=true;break;
+            case "region_paint" when tone!=null:{
+                Require(key==toneId&&tonePoints.Count==toneSize,"tone_incomplete");
+                int painted=Canvas.RegionPaint(toneInk,polygon:tonePoints,tone:tone);
+                Require(detail.StartsWith($"action=tone changed={painted} ",StringComparison.Ordinal)&&toneDelta==(painted>0),"tone_result");
+                tone=null;tonePoints.Clear();Tones++;break;
+            }
             case "stroke_start":
-                Require(blank && Blocked==null && op==0 && fillOp==0 && key>0,"stroke_origin");op=key;break;
+                Require(blank && Blocked==null && !Canvas.HasEffect && op==0 && fillOp==0 && key>0,"stroke_origin");op=key;break;
             case "vector_commit_v1":
                 Require(Canvas.IsVector && key==op && started && points && !vectorCommitted && erasePoints.Count==0,"vector_commit");
                 CommitVector(detail);break;
             case "vector_v1":case "raster_v1":
                 Require(Canvas.IsVector==(kind=="vector_v1"),"stroke_type");
-                Require(op!=0 && key==op && !started,"start");Begin(detail);break;
+                Require(op!=0 && key==op && !started,"start");rawHeldBrush=kind=="raster_v1"?detail:null;Begin(detail);break;
+            case "hold_replace_v1":{
+                var tokens=detail.Split(' ');
+                Require(key==op&&started&&points&&!changed&&rawHeldBrush!=null&&replacementLeft<0&&tokens.Length==4&&airPath==null,"hold_target");
+                var brush=rawHeldBrush!.Split(' ');brush[2]=tokens[1];brush[3]=tokens[2];
+                replacementLeft=int.Parse(tokens[3],CultureInfo.InvariantCulture);
+                Require(replacementLeft is >0 and <=1000000,"hold_size");
+                Canvas.RewindLiveRaster();points=false;Begin(string.Join(' ',brush),true);break;
+            }
             case "tap_wait":
                 Require(key>0 && waitingTap==0,"tap_overlap");
                 waitingTap=key;analysisStarted=decided=false;break;
@@ -491,9 +591,9 @@ public sealed class RasterReplay
             case "vector_fill_end":
                 Require(pendingVector.HasValue && key==fillOp,"vector_fill_end");
                 FinishVectorEdit(detail);applied=true;break;
-            case "fill_v1":
+            case "fill_v1":case "fill_v2":case "fill_v3":case "fill_v4":
                 Require(blank && Blocked==null && op==0 && !applied && key>0 && (fillOp==0 || key==fillOp),"fill_owner");
-                ReplayFill(detail,key);fillOp=key;applied=true;break;
+                ReplayFill(detail,key,kind!="fill_v1",kind is "fill_v3" or "fill_v4",kind=="fill_v4");fillOp=key;applied=true;break;
             case "result" when fillOp!=0 && key==fillOp:
                 string expected=(fillChanged?"changed":"unchanged")+" reason="+(Canvas.IsVector?vectorOutcome+" area=":Canvas.FillOutcome+" pixels=")+fillCount+" ";
                 Require(applied && !fillResult && changed==fillChanged && detail.StartsWith(expected,StringComparison.Ordinal),"fill_result_mismatch");
@@ -513,13 +613,13 @@ public sealed class RasterReplay
                 Require(started && op==key && !changed && !vectorCommitted && detail.Contains(Canvas.IsVector?"kind=vector ":"kind=raster ") && detail.Contains("direction=edit "),"unsupported_change");
                 changed=true;break;
             case "finish":
-                Require(started && key==op && points,"incomplete_stroke");
+                Require(started && key==op && points&&replacementLeft<=0,"incomplete_stroke");replacementLeft=-1;rawHeldBrush=null;
                 if(Canvas.IsVector){
                     Require(vectorCommitted,"missing_vector_commit");
                     VectorStrokes++;vectorCommitted=false;
                 }else{
                     long rev=Canvas.Journal.Revision;
-                    roundPen?.FinishDot();roundPen=null;airPath=null;Canvas.End();
+                    roundPen?.FinishDot();roundPen=null;airPath?.Finish();airPath=null;Canvas.End();
                     Require((rev!=Canvas.Journal.Revision)==changed,"result_mismatch");
                 }
                 Strokes++;op=0;started=points=changed=false;break;
@@ -616,10 +716,10 @@ public sealed class RasterReplay
     private void LayerRow(string detail)
     {
         var fields=detail.Split(' ');
-        Require(fields.Length==10 && fields[0].StartsWith("index="),"layer_fields");
+        Require(fields.Length is >=10 and <=12 && fields[0].StartsWith("index="),"layer_fields");
         int i=int.Parse(fields[0][6..],CultureInfo.InvariantCulture);
         Require(i>=0 && i<layers.Count && (nextLayer<0 || i==nextLayer),"layer_order");
-        string expected=FormattableString.Invariant($"index={i} layer_id={layers[i].GroupId:N} count={layers.Count} active={i==Selected} vector={layers[i].IsVector} folder={layers[i].IsFolder} visible={layers[i].Visible} locked={layers[i].Locked} opacity={layers[i].LayerOpacity} blend={layers[i].BlendMode}");
+        string expected=FormattableString.Invariant($"index={i} layer_id={layers[i].GroupId:N} count={layers.Count} active={i==Selected} vector={layers[i].IsVector} folder={layers[i].IsFolder} visible={layers[i].Visible} locked={layers[i].Locked} opacity={layers[i].LayerOpacity} blend={layers[i].BlendMode}{(layers[i].AlphaLock?" alpha_lock=1":"")}{(layers[i].Clipping?" clip=1":"")}");
         Require(detail==expected,"layer_state");
         if(nextLayer>=0 && ++nextLayer==layers.Count)nextLayer=-1;
     }
@@ -673,7 +773,7 @@ public sealed class RasterReplay
         fillChanged=before!=h.Revision;changed=vectorDelta!=null;
         waitingTap=0;pendingVector=null;vectorDelta=null;
     }
-    private void ReplayFill(string detail,long key)
+    private void ReplayFill(string detail,long key,bool pixelGaps,bool multiGaps,bool curved)
     {
         var a=detail.Split(' ');
         Require(!Canvas.IsVector && a.Length==11 && a[0]==Selected.ToString(CultureInfo.InvariantCulture) && a[1]==layers.Count.ToString(CultureInfo.InvariantCulture) && a[10]=="True","fill_snapshot_required");
@@ -688,18 +788,18 @@ public sealed class RasterReplay
             Require(key==waitingTap && decided && analysisStarted==(a[9]=="early"),"tap_origin");
             waitingTap=0;
         }
-        var visible=all?layers.FindAll(Visible):null;
+        var visible=all?Paper.RenderStack(layers):null;
         long before=Canvas.Journal.Revision;
         if(a[9]=="early"){
             var target=Canvas.Snapshot();
             var refs=visible?.ConvertAll(layer=>layer==Canvas?target:layer.Snapshot());
-            var plan=target.Analyze(px,py,refs,gap,geometry,default);
+            var plan=target.Analyze(px,py,refs,gap,geometry,default,pixelGaps,multiGaps,curved);
             fillCount=Canvas.Apply(plan,color,alpha);
-        }else fillCount=Canvas.FillConnected(px,py,color,alpha,visible,gap,geometry);
+        }else fillCount=Canvas.FillConnected(px,py,color,alpha,visible,gap,geometry,pixelGaps,multiGaps,curved);
         fillChanged=before!=Canvas.Journal.Revision;
         Require(fillChanged==(fillCount>0),"fill_revision");
     }
-    private void Begin(string detail)
+    private void Begin(string detail,bool replaced=false)
     {
         var a=detail.Split(' ');
         int baseLength=Canvas.IsVector?9:8;
@@ -709,7 +809,7 @@ public sealed class RasterReplay
         x=float.Parse(a[2],c);y=float.Parse(a[3],c);
         float width=float.Parse(a[4],c),angle=float.Parse(a[5],c);
         int alpha=int.Parse(a[7],c);
-        Require(tip is Tip.Round or Tip.Square or Tip.Marker or Tip.Eraser or Tip.RoundBrush or Tip.MarkerPressure or Tip.MediRound or Tip.FixedSquare or Tip.Airbrush,"tool");
+        Require(tip is Tip.Round or Tip.Square or Tip.Marker or Tip.Eraser or Tip.RoundBrush or Tip.MarkerPressure or Tip.MediRound or Tip.FixedSquare or Tip.Airbrush or Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker or Tip.SaiWater or Tip.Water or Tip.Outline or Tip.Pencil or Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Stepped or Tip.DirectionSquare,"tool");
         RoundPenSettings pen=default;
         float squareSpacing=25;bool squareAlpha=false;
         AirbrushSettings air=default;
@@ -723,15 +823,43 @@ public sealed class RasterReplay
             Require(a.Length==baseLength+2,"square_settings");
             squareSpacing=float.Parse(a[baseLength],c);squareAlpha=bool.Parse(a[baseLength+1]);
             Require(squareSpacing is >=5 and <=300,"square_settings");
+        }else if(tip is Tip.Pencil or Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Stepped){
+            Require(!Canvas.IsVector&&a.Length==baseLength+11,"decor_settings");
+            int I(int i)=>int.Parse(a[baseLength+i],c);
+            bool B(int i)=>bool.Parse(a[baseLength+i]);
+            var decor=new DecorSettings(uint.Parse(a[baseLength],c),I(1),I(2),B(3),I(4),B(5),B(6),I(7),B(8),I(9),I(10));
+            Require(decor.Edge is >=0 and <=500&&decor.Period is >=50 and <=5000&&decor.Steps is >=2 and <=16&&
+                decor.Density is >=0 and <=100&&decor.Weak is >=0 and <=100&&decor.Strong is >=0 and <=100,"decor_range");
+            air=new(100,0,false,tip,Decor:decor);
+        }else if(tip==Tip.SaiWater){
+            Require(!Canvas.IsVector&&a.Length==baseLength+6,"sai_settings");
+            float ReadPercent(int i){
+                float value=float.Parse(a[baseLength+i],c);
+                Require(value is >=0 and <=100,"sai_range");return value;
+            }
+            air=new(100,0,bool.Parse(a[baseLength+5]),tip,Sai:new(ReadPercent(0),ReadPercent(1),ReadPercent(2),ReadPercent(3),ReadPercent(4)));
+        }else if(tip is Tip.Water or Tip.Outline){
+            bool join=tip==Tip.Outline&&a.Length==baseLength+8&&a[^1]=="join1";
+            Require(!Canvas.IsVector&&(a.Length==baseLength+7||join),"wet_settings");
+            float W(int i)=>float.Parse(a[baseLength+i],c);
+            var wet=new WetSettings(int.Parse(a[baseLength],c),uint.Parse(a[baseLength+1],c),W(2),W(3),W(4),W(5),join);
+            Require(wet.Edge is >=1 and <=500&&wet.Pickup is >=0 and <=100&&wet.Refill is >=0 and <=100&&wet.Fringe is >=0 and <=100&&wet.Pressure is >=0 and <=100,"wet_range");
+            air=new(100,0,bool.Parse(a[baseLength+6]),tip,Wet:wet);
+        }else if(tip is Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker){
+            Require(!Canvas.IsVector&&a.Length==baseLength+7,"medium_settings");
+            float F(int i)=>float.Parse(a[baseLength+i],c);
+            air=new(F(0),F(1),bool.Parse(a[baseLength+2]),tip,F(3),F(4),F(5),F(6));
+            Require(air.Flow is >=1 and <=100 && air.Softness is >=0 and <=100 && air.GrainSize is >=.3f and <=8 &&
+                air.Grain is >=0 and <=100 && air.Bleed is >=0 and <=100 && air.Angle is >=-180 and <=180,"medium_settings");
         }else if(tip==Tip.Airbrush){
             Require(!Canvas.IsVector && a.Length==baseLength+3,"air_settings");
             air=new(float.Parse(a[baseLength],c),float.Parse(a[baseLength+1],c),bool.Parse(a[baseLength+2]));
             Require(air.Flow is >=1 and <=100 && air.Softness is >=0 and <=100,"air_settings");
         }else Require(a.Length==baseLength,"pen_settings");
-        Require(x>=0 && x<Canvas.Width && y>=0 && y<Canvas.Height && width is >=1 and <=5000 && float.IsFinite(angle) && alpha is >=0 and <=255,"settings");
+        Require((replaced?Math.Abs(x)<=20000&&Math.Abs(y)<=20000:x>=0 && x<Canvas.Width && y>=0 && y<Canvas.Height) && width is >=1 and <=5000 && float.IsFinite(angle) && alpha is >=0 and <=255,"settings");
         if(Canvas.IsVector){
             int symmetry=int.Parse(a[8],c);
-            Require(tip!=Tip.Eraser && symmetry is >=0 and <=4,"vector_settings");
+            Require(tip!=Tip.Eraser && tip!=Tip.DirectionSquare && symmetry is >=0 and <=4,"vector_settings");
             Canvas.Symmetry=(SymmetryMode)symmetry;
             expectedShapes=alpha==0?0:symmetry==0?1:symmetry>=3?4:2;
             Canvas.StartVector(new(uint.Parse(a[6],c),(byte)alpha,tip,width,angle,pen,squareSpacing,squareAlpha));
@@ -741,7 +869,7 @@ public sealed class RasterReplay
         if(tip!=Tip.Eraser)Canvas.Paths.Add(new(){new(x,y)});
         stamps=tip is Tip.Square or Tip.FixedSquare or Tip.Marker or Tip.MarkerPressure?new StampPath(Canvas,tip,width,angle,1u,squareSpacing,squareAlpha):null;
         roundPen=tip==Tip.MediRound?new RoundPenPath(Canvas,width,pen):null;
-        airPath=tip==Tip.Airbrush?new AirbrushPath(Canvas,width,air):null;
+        airPath=tip is Tip.Pencil or Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Stepped or Tip.Airbrush or Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker or Tip.SaiWater or Tip.Water or Tip.Outline?new AirbrushPath(Canvas,width,air):null;
         started=true;
     }
     private void CommitVector(string detail)
@@ -785,5 +913,3 @@ public sealed class RasterReplay
         x=px;y=py;r=radius;
     }
 }
-
-
