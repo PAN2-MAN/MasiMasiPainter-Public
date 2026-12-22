@@ -31,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api repos/godotengine/godot-builds/releases/tags/4.8-stable > "$RUNNER_TEMP/godot-release.json"
-      - run: node test/MmpIOS/ipad.mjs
+      - run: node MMP/MmpIOS/ipad.mjs
         env:
           BUILD_IPA: ${{ inputs.ipa }}
       - if: inputs.ipa

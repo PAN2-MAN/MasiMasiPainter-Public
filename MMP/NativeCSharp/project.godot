@@ -1,0 +1,21 @@
+config_version=5
+
+[application]
+config/name="MMP"
+config/icon="res://MMP.png"
+run/main_scene="res://App/Main.tscn"
+config/features=PackedStringArray("4.8", "C#", "GL Compatibility")
+
+[dotnet]
+project/assembly_name="MasiMasiPainter"
+
+[display]
+window/size/viewport_width=1152
+window/size/viewport_height=648
+window/stretch/mode="disabled"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
