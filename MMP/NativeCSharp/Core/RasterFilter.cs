@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 
 namespace MasiMasiPainter.Core;
-public enum FilterKind { Brightness, Hsv, Invert, Gray, Sepia, Posterize, Blur, Sharpen, Gradient, Mosaic, Black, Vhs, Outline, ColorEdge, Fish, FishCubic, LineContour }
+public enum FilterKind { Brightness, Hsv, Invert, Gray, Sepia, Posterize, Blur, Sharpen, Gradient, Mosaic, Black, Vhs, Outline, ColorEdge, Fish, FishCubic, LineContour, ColorNoise, Shadows, Exposure, Tint, Glow, Degrade, NightSet }
 public sealed record RasterFilter(FilterKind Kind,int A=0,int B=0,int C=0,int Strength=100,uint[]? Colors=null,int[]? Positions=null)
 {
     public void Validate(){
@@ -20,6 +20,13 @@ public sealed record RasterFilter(FilterKind Kind,int A=0,int B=0,int C=0,int St
                FilterKind.Sharpen=>A is >=0 and <=200,
                FilterKind.Mosaic=>A is >=1 and <=250,
                FilterKind.Vhs=>A is >=0 and <=50,
+               FilterKind.ColorNoise=>A is >=0 and <=100&&B is >=1 and <=8,
+               FilterKind.Shadows=>A is >=0 and <=100&&B is >=1 and <=100,
+               FilterKind.Exposure=>A is >=-100 and <=100,
+               FilterKind.Tint=>A is >=0 and <=100,
+               FilterKind.Glow=>A is >=0 and <=100&&B is >=1 and <=100&&C is >=0 and <=100,
+               FilterKind.Degrade=>A is >=0 and <=100&&B is >=1 and <=32,
+               FilterKind.NightSet=>Positions is {Length:6}&&Array.TrueForAll(Positions,v=>v is >=0 and <=100),
                FilterKind.Black=>true,
                FilterKind.Gradient=>Colors?.Length is >=2 and <=12&&Positions?.Length==Colors.Length,
                FilterKind.Invert or FilterKind.Gray or FilterKind.Sepia=>true,_=>false
@@ -32,13 +39,19 @@ public sealed record RasterFilter(FilterKind Kind,int A=0,int B=0,int C=0,int St
             }
         }
     }
+    internal bool IsSpatial=>Kind is >=FilterKind.Outline and <=FilterKind.LineContour;
     public string Encode(){
         Validate();
         string s=FormattableString.Invariant($"{(int)Kind} {A} {B} {C} {Strength}");
-        if(Kind>=FilterKind.Outline||Kind==FilterKind.Gradient)for(int i=0;i<Colors!.Length;i++)s+=FormattableString.Invariant($" {Positions![i]} {Colors[i]}");
+        if(Kind==FilterKind.NightSet){foreach(int v in Positions!)s+=FormattableString.Invariant($" {v}");return s;}
+        if(IsSpatial||Kind==FilterKind.Gradient)for(int i=0;i<Colors!.Length;i++)s+=FormattableString.Invariant($" {Positions![i]} {Colors[i]}");
         return s;
     }
     public static RasterFilter Decode(string[] s){
+        if(s.Length==11&&s[0]==((int)FilterKind.NightSet).ToString(CultureInfo.InvariantCulture)){
+            var values=new int[6];for(int i=0;i<6;i++)values[i]=int.Parse(s[5+i],CultureInfo.InvariantCulture);
+            var preset=new RasterFilter(FilterKind.NightSet,int.Parse(s[1],CultureInfo.InvariantCulture),int.Parse(s[2],CultureInfo.InvariantCulture),int.Parse(s[3],CultureInfo.InvariantCulture),int.Parse(s[4],CultureInfo.InvariantCulture),Positions:values);preset.Validate();return preset;
+        }
         if(s.Length<5||s.Length>29||s.Length%2==0)throw new InvalidDataException("filter_fields");
         int N(int i)=>int.Parse(s[i],CultureInfo.InvariantCulture);
         int n=(s.Length-5)/2;
@@ -87,10 +100,35 @@ public sealed record RasterFilter(FilterKind Kind,int A=0,int B=0,int C=0,int St
                 dst=Pack(Quant(r),Quant(g),Quant(b));break;
             case FilterKind.Gradient:dst=table![(int)(l+.5)];break;
             case FilterKind.Black:dst=0;break;
+            case FilterKind.ColorNoise:
+                uint hash=unchecked((uint)(x/Math.Max(1,B))*374761393u+(uint)(y/Math.Max(1,B))*668265263u+0x9e3779b9u);
+                hash=(hash^(hash>>13))*1274126177u;hash^=hash>>16;
+                double noise=A*1.5*(1+Math.Clamp(C,0,100)/100d*(1-l/255));
+                dst=Pack(r+((hash&255)/127.5-1)*noise,g+(((hash>>8)&255)/127.5-1)*noise,b+(((hash>>16)&255)/127.5-1)*noise);break;
+            case FilterKind.Shadows:
+                double threshold=B*2.55;
+                double factor=1-A/100d*Math.Clamp(1-l/threshold,0,1);
+                dst=Pack(r*factor,g*factor,b*factor);break;
+            case FilterKind.Exposure:
+                double gain=Math.Pow(2,A/25d);
+                dst=Pack(r*gain,g*gain,b*gain);break;
+            case FilterKind.Tint:
+                double tint=A/100d;
+                dst=Pack(r+(190-r)*tint*.5,g+(165-g)*tint*.5,b+(75-b)*tint*.5);break;
+            case FilterKind.Glow:
+                double glow=Math.Clamp(((((blur&255)*.2126+((blur>>8)&255)*.7152+((blur>>16)&255)*.0722)-C*2.55)/Math.Max(1,255-C*2.55)),0,1)*A/100d;
+                dst=Pack(r+(255-r)*glow,g+(255-g)*glow,b+(255-b)*glow);break;
+            case FilterKind.Degrade:
+                int block=Math.Max(1,B);
+                uint sample=layer.At(Math.Min(layer.Width-1,x/block*block+block/2),Math.Min(layer.Height-1,y/block*block+block/2));
+                if(sample>>24==0)sample=src;
+                double step=1+A*.30;
+                double QuantBlock(double v)=>Math.Round(v/step)*step;
+                dst=Mix(src,Pack(QuantBlock(sample&255),QuantBlock((sample>>8)&255),QuantBlock((sample>>16)&255)),A/100d);break;
             case FilterKind.Vhs:
                 int band=Math.Max(1,(int)(layer.Height*.006+.5));
-                uint noise=unchecked((uint)(y/band*band+2718)*1664525u+1013904223u);
-                int shift=(int)Math.Floor((noise/(double)uint.MaxValue*2-1)*layer.Width*A/100+.5);
+                uint vhsNoise=unchecked((uint)(y/band*band+2718)*1664525u+1013904223u);
+                int shift=(int)Math.Floor((vhsNoise/(double)uint.MaxValue*2-1)*layer.Width*A/100+.5);
                 dst=layer.At((x+layer.Width-shift)%layer.Width,y);break;
             case FilterKind.Mosaic:case FilterKind.Blur:dst=blur;break;
             case FilterKind.Sharpen:
@@ -119,13 +157,39 @@ public sealed partial class Paper
         filter.Validate();
         if(IsVector||IsFolder||Caption!=null||Locked||before!=null)throw new InvalidOperationException("filter_target");
         var output=new Paper(false,Width,Height){GroupId=GroupId,FolderId=FolderId,Clipping=Clipping,BlendMode=BlendMode,LayerOpacity=LayerOpacity};
-        if(filter.Kind>=FilterKind.Outline)return SpatialFilter(filter,output,out changed,stage,token);
+        if(filter.Kind==FilterKind.Glow)return GlowPreview(filter,output,out changed,stage,token);
+        if(filter.Kind==FilterKind.NightSet){
+            Paper current=this;
+            int[] v=filter.Positions!;
+            var stages=new RasterFilter[]{new(FilterKind.Exposure,-v[2]),new(FilterKind.Tint,v[3]),
+                new(FilterKind.Shadows,v[1],55),new(FilterKind.Glow,v[4],5,70),
+                new(FilterKind.Degrade,v[5],3),new(FilterKind.ColorNoise,v[0],1,50)};
+            foreach(var f in stages){
+                token.ThrowIfCancellationRequested();stage?.Invoke("night_"+f.Kind);
+                var next=current.FilterPreview(f,out _,stage,token);next.Region=Region;current=next;
+            }
+            if(filter.Strength<100){
+                var mixed=new Paper(false,Width,Height){GroupId=GroupId,FolderId=FolderId,Clipping=Clipping,BlendMode=BlendMode,LayerOpacity=LayerOpacity};
+                var keys=new HashSet<(int,int)>(Pixels.Keys);keys.UnionWith(current.Pixels.Keys);
+                foreach(var key in keys){
+                    token.ThrowIfCancellationRequested();
+                    Pixels.TryGetValue(key,out var tile);
+                    var data=new uint[Tile*Tile];current.Pixels.TryGetValue(key,out var after);
+                    for(int i=0;i<data.Length;i++)data[i]=MixAdjustment(tile?[i]??0,after?[i]??tile?[i]??0,filter.Strength/100f);
+                    mixed.Pixels[key]=data;mixed.Dirty.Add(key);
+                }
+                current=mixed;
+            }
+            changed=Difference(current);return current;
+        }
+        if(filter.IsSpatial)return SpatialFilter(filter,output,out changed,stage,token);
         var table=filter.Table();
         changed=0;
         bool skip=filter.Strength==0||filter.Kind==FilterKind.Blur&&filter.A==0;
         int blurX=0,blurY=0,blurWidth=0;
         skip|=Pixels.Count==0;
         var blur=filter.Kind==FilterKind.Blur&&!skip?BlurColors(filter.A,stage,token,out blurX,out blurY,out blurWidth):null;
+        if(filter.Kind==FilterKind.Glow&&!skip)blur=BlurColors(filter.B,stage,token,out blurX,out blurY,out blurWidth);
         uint[]? blocks=null;int cols=0,rows=0;
         if(filter.Kind==FilterKind.Mosaic&&!skip){
             stage?.Invoke("mosaic");
@@ -228,3 +292,10 @@ public sealed partial class Paper
         return pixels;
     }
 }
+
+
+
+
+
+
+

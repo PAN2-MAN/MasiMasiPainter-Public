@@ -282,9 +282,14 @@ public partial class Main
             if(item.Visible)layerRows.DrawCircle(new Vector2(x,y),2.4f,inkColor);
             else layerRows.DrawLine(new(x-7,y+7),new(x+7,y-7),muted,1.5f,true);
             float lockX=layerRows.Size.X-13;
-            layerRows.DrawRect(new Rect2(lockX-5,y,10,8),item.Locked?inkColor:muted,true);
-            var shackle=new Vector2[]{new(lockX-3,y),new(lockX-3,y-5),new(lockX,y-7),new(lockX+3,y-5),new(lockX+3,item.Locked?y:y-3)};
-            layerRows.DrawPolyline(shackle,item.Locked?inkColor:muted,1.6f,true);
+            if(item.Locked){
+                layerRows.DrawRect(new Rect2(lockX-5,y,10,8),inkColor,true);
+                var shackle=new Vector2[]{new(lockX-3,y),new(lockX-3,y-5),new(lockX,y-7),new(lockX+3,y-5),new(lockX+3,y)};
+                layerRows.DrawPolyline(shackle,inkColor,1.6f,true);
+            }else{
+                var diamond=new Vector2[]{new(lockX,y-5),new(lockX+5,y),new(lockX,y+5),new(lockX-5,y),new(lockX,y-5)};
+                layerRows.DrawPolyline(diamond,muted,1.5f,true);
+            }
         }
         if(handleDrag && gestureFinger!=-2){
             int row=LayerRowAt(gestureCurrent);

@@ -15,12 +15,18 @@ public sealed class BrushDetailProfile
     public bool RandomOpacity {get;set;}
     public float RandomOpacityMin {get;set;}=70;
     public int Multiplier {get;set;}=1;
-    public float RoundSpacing {get;set;}=100;
+    public float RoundSpacing {get;set;}=10;
     public float PencilTiltSpread {get;set;}=100;
     public string TipMaterial {get;set;}="";
     public string PaperMaterial {get;set;}="";
     public bool SwapColors {get;set;}
     public bool FixedColors {get;set;}
+    public static BrushDetailProfile CreateDefault(Tip kind)=>new(){
+        AdjustDensity=kind!=Tip.Airbrush,
+        FixedColors=kind is Tip.Bubble or Tip.SoftOutline,
+        FixedMain=kind==Tip.SoftOutline?0xffffffffu:0xff000000u,
+        FixedSub=kind==Tip.SoftOutline?0xfffa80ffu:0xffffffffu
+    };
     public uint FixedMain {get;set;}=0xff000000;
     public uint FixedSub {get;set;}=0xffffffff;
     public float MinimumWidth {get;set;}=8;
@@ -76,7 +82,7 @@ public partial class Main
     private readonly Dictionary<string,BrushDetailProfile> detailProfiles=new();
     private BrushDetailProfile DetailProfile{
         get{if(!detailProfiles.TryGetValue(ResponseKey,out var p)){
-            detailProfiles[ResponseKey]=p=new();
+            detailProfiles[ResponseKey]=p=BrushDetailProfile.CreateDefault(tip);
             if(tip==Tip.Pencil)p.WidthTilt.Points=new[]{new CurvePoint(0,0),new CurvePoint(25,38),new CurvePoint(50,71),new CurvePoint(75,92),new CurvePoint(100,100)};
         }return p;}
     }

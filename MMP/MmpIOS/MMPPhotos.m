@@ -1,3 +1,5 @@
+#include <limits.h>
+#include <string.h>
 #import <Foundation/Foundation.h>
 #import <Photos/Photos.h>
 #include <stdatomic.h>
@@ -89,3 +91,95 @@ float MMPReadRoll(float x,float y) {
     }
     return -1;
 }
+
+#import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+static atomic_int pickState;
+static NSData *pickedPng;
+static UIViewController *pickerHost(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] || scene.activationState!=UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) if(window.isKeyWindow) {
+            UIViewController *vc=window.rootViewController;
+            while(vc.presentedViewController)vc=vc.presentedViewController;
+            return vc;
+        }
+    }
+    return nil;
+}
+static void finishPickedImage(UIImage *image) {
+    if (!image || !image.CGImage) { atomic_store(&pickState,-2); return; }
+    double w=image.size.width*image.scale,h=image.size.height*image.scale;
+    if(w<1||h<1||w>10000||h>10000||w*h>50000000) { atomic_store(&pickState,-2); return; }
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];
+    format.scale=1;format.opaque=NO;
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(w,h) format:format];
+    NSData *png=[renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *ctx){
+        [image drawInRect:CGRectMake(0,0,w,h)];
+    }];
+    if(!png || png.length>256*1024*1024) { atomic_store(&pickState,-2);return; }
+    @synchronized(NSObject.class) { pickedPng=png; }
+    atomic_store(&pickState,2);
+}
+@interface MMPImagePicker : NSObject <PHPickerViewControllerDelegate,UIDocumentPickerDelegate>
+@end
+@implementation MMPImagePicker
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    if(!results.count){atomic_store(&pickState,-1);return;}
+    NSItemProvider *provider=results.firstObject.itemProvider;
+    if(![provider canLoadObjectOfClass:UIImage.class]){atomic_store(&pickState,-2);return;}
+    [provider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object,NSError *error){
+        if(error || ![object isKindOfClass:UIImage.class]){atomic_store(&pickState,-2);return;}
+        finishPickedImage((UIImage *)object);
+    }];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    atomic_store(&pickState,-1);
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url=urls.firstObject;
+    if(!url){atomic_store(&pickState,-1);return;}
+    BOOL scoped=[url startAccessingSecurityScopedResource];
+    NSNumber *size=nil;[url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    NSData *data=size && size.unsignedLongLongValue<=512*1024*1024 ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil] : nil;
+    UIImage *image=data?[UIImage imageWithData:data]:nil;
+    finishPickedImage(image);
+    if(scoped)[url stopAccessingSecurityScopedResource];
+}
+@end
+static MMPImagePicker *imagePicker;
+__attribute__((visibility("default"),used))
+int MMPPickImageSource(int source) {
+    if (![NSThread isMainThread] || atomic_load(&pickState)==1) return 0;
+    UIViewController *host=pickerHost();if(!host)return 0;
+    if(!imagePicker)imagePicker=[MMPImagePicker new];
+    @synchronized(NSObject.class){pickedPng=nil;}
+    atomic_store(&pickState,1);
+    if(source==1){
+        PHPickerConfiguration *config=[[PHPickerConfiguration alloc] init];
+        config.filter=PHPickerFilter.imagesFilter;config.selectionLimit=1;
+        PHPickerViewController *picker=[[PHPickerViewController alloc] initWithConfiguration:config];
+        picker.delegate=imagePicker;[host presentViewController:picker animated:YES completion:nil];
+    }else{
+        UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage] asCopy:YES];
+        picker.delegate=imagePicker;picker.allowsMultipleSelection=NO;
+        [host presentViewController:picker animated:YES completion:nil];
+    }
+    return 1;
+}
+__attribute__((visibility("default"),used))
+int MMPPickPhoto(void) { return MMPPickImageSource(1); }
+__attribute__((visibility("default"),used))
+int MMPPhotoPickState(void) { return atomic_load(&pickState); }
+__attribute__((visibility("default"),used))
+int MMPPhotoPickCopy(unsigned char *buffer,int length) {
+    @synchronized(NSObject.class){
+        if(!pickedPng||pickedPng.length>INT_MAX)return 0;
+        int n=(int)pickedPng.length;
+        if(!buffer||length==0)return n;
+        if(length<n)return 0;
+        memcpy(buffer,pickedPng.bytes,n);pickedPng=nil;atomic_store(&pickState,0);return n;
+    }
+}
+

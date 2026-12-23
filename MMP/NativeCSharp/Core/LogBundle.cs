@@ -55,6 +55,11 @@ public static class LogBundle
                             if(includeBases && kind.ValueKind==JsonValueKind.String && kind.ValueEquals("replay_base") &&
                                 row.TryGetProperty("detail",out var d) && d.ValueKind==JsonValueKind.String && d.GetString() is string text &&
                                 text.StartsWith("mmp_v1 ",StringComparison.Ordinal))bases.Add(text.Split(' ')[1]);
+                            if(includeBases && kind.ValueEquals("image_import_v1") &&
+                                row.TryGetProperty("detail",out var imageDetail)){
+                                foreach(string part in (imageDetail.GetString()??"").Split(' '))
+                                    if(part.StartsWith("hash=")&&ReplayBase.Valid(part[5..]))bases.Add(part[5..]);
+                            }
                             target.Write(bytes.Span);target.WriteByte(10);rows++;
                         }catch(JsonException){bad++;}
                         finally{line.SetLength(0);oversized=false;}
@@ -94,3 +99,4 @@ public static class LogBundle
         }finally{if(File.Exists(tmp))File.Delete(tmp);}
     }
 }
+

@@ -88,7 +88,7 @@ public partial class Main
         bool geometry=preparedFill.Geometry;
         diagnostics?.Write("analysis_start",0,"raster");
         var target=paper.Snapshot();
-        var refs=all.ButtonPressed?Paper.RenderStack(layers).ConvertAll(layer=>layer==paper?target:layer.Snapshot()):null;
+        var refs=all.ButtonPressed?Paper.RenderStack(WithBackdrop(layers)).ConvertAll(layer=>layer==paper?target:layer.Snapshot()):null;
         stop=new();
         var token=stop.Token;
         analysis=Task.Run(()=>{

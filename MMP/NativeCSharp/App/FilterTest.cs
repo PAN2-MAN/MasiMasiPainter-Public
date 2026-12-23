@@ -30,6 +30,34 @@ public partial class Main
             Check(Test(new(FilterKind.Black)).At(0,0)==0x80000000,"black");
             Check(Test(new(FilterKind.Mosaic,20)).At(0,0)!=tile[0],"mosaic");
             Check(Test(new(FilterKind.Vhs,8)).At(0,0)!=tile[0],"vhs");
+            foreach(var effect in new RasterFilter[]{
+                new(FilterKind.ColorNoise,35,1,50),new(FilterKind.Shadows,65,55),
+                new(FilterKind.Exposure,-25),new(FilterKind.Tint,35),
+                new(FilterKind.Degrade,35,3)}){
+                var decoded=RasterFilter.Decode(effect.Encode().Split(' '));
+                var result=paper.FilterPreview(decoded,out int n);
+                Check(n>0 && result.At(0,0)>>24==128 && paper.At(0,0)==tile[0],effect.Kind.ToString());
+            }
+            var night=new RasterFilter(FilterKind.NightSet,Positions:new[]{35,65,25,35,35,35});
+            var nightResult=paper.FilterPreview(RasterFilter.Decode(night.Encode().Split(' ')),out int nightCount);
+            Check(nightCount>0&&nightResult.At(0,0)>>24==128,"night set");
+            paper.FilterPreview(night with{Strength=0},out int nightZero);
+            Check(nightZero==0,"night zero");
+            using(var saved=new MemoryStream()){
+                var effectLayer=paper.FilterPreview(night,out _);paper.AttachAdjustment(effectLayer,night);
+                Paper.SaveWork(saved,new[]{effectLayer},0);saved.Position=0;
+                Check(Paper.LoadWork(saved).layers[0].At(0,0)==nightResult.At(0,0),"night save");
+            }
+            var glowProbe=new Paper(false,260,80);
+            var lightTile=new uint[Paper.Tile*Paper.Tile];for(int y=35;y<45;y++)for(int x=118;x<128;x++)lightTile[y*Paper.Tile+x]=0xffffffff;
+            glowProbe.Pixels[(0,0)]=lightTile;
+            var halo=glowProbe.FilterPreview(new(FilterKind.Glow,100,5,50),out int haloCount);
+            Check(haloCount>0&&halo.At(128,40)!=0&&glowProbe.At(128,40)==0,"glow halo");
+            var partial=glowProbe.FilterPreview(night with{Strength=50},out _);
+            Check(partial.At(127,40)!=0,"night partial");
+            OpenFilters();filterKind.Select((int)FilterKind.NightSet);ResetFilterFields();
+            Check(ReadFilter().Positions?.Length==6,"night controls");
+            CancelFilter();filterKind.Select(0);ResetFilterFields();
             var large=new Paper(false,5000,5000);
             large.Pixels[(30,21)]=tile;
             var sparse=large.FilterPreview(new(FilterKind.Blur,5),out int edits,s=>GD.Print(s));
@@ -101,6 +129,10 @@ public partial class Main
                 var image=paper.FilterPreview(fish,out var amount);
                 Check(amount>0&&image.At(0,0)==basePixel,"fish");
             }
+            OpenFilters();filterKind.Select((int)FilterKind.NightSet);ResetFilterFields();filterAmount.Value=100;
+            RequestFilter(false);await Wait();Check(filterImage!=null,"night preview");
+            CancelFilter();OpenFilters();RequestFilter(true);await Wait();
+            Check(paper.At(0,0)!=basePixel,"night apply");History(false);Check(paper.At(0,0)==basePixel,"night undo");
             OpenFilters();filterKind.Select(12);ResetFilterFields();filterAmount.Value=100;
             preserveFilter.ButtonPressed=true;RequestFilter(true);await Wait();
             Check(paper.HasEffect&&!CanPaint()&&paper.Adjustment?.Kind==FilterKind.Outline,"adjustment");
@@ -126,7 +158,38 @@ public partial class Main
             Check(CanPaint()&&paper.At(0,1)==0,"restore layer");
             ChangeEffect("hide_all");RasterizeCurrent();Check(CanPaint()&&!paper.HasEffect&&paper.At(0,0)==0,"flatten");
             paper.Locked=true;OpenFilters();Check(!filters.Visible,"locked");
-            EndLog();GD.Print("R18 PASS ",testFolder);GetTree().Quit();
+            EndLog();
+            layers.Clear();var replaySource=new Paper(false,260,80);
+            var replayTile=new uint[Paper.Tile*Paper.Tile];
+            for(int y=20;y<40;y++)for(int x=110;x<128;x++)replayTile[y*Paper.Tile+x]=0xffe0e0e0;
+            replaySource.Pixels[(0,0)]=replayTile;layers.Add(replaySource);selected=0;journal.Clear();RefreshLayers();
+            using(var basis=new MemoryStream()){
+                Paper.SaveWork(basis,layers,selected);basis.Position=0;
+                StartLog(opened:basis,newName:"night-replay-test");
+            }
+            using(var trace=diagnostics!.Use(diagnostics.Begin("open","from="))){RecordLayers();RecordState("load");diagnostics.Write("load");Result("loaded","work_file");}
+            OpenFilters();filterKind.Select((int)FilterKind.NightSet);ResetFilterFields();filterAmount.Value=100;
+            RequestFilter(true);await Wait();
+            uint expected=paper.At(120,30);
+            EndLog();var bundle=LogBundle.Create(WorkRoot,workName,false,includeBases:true);
+            using var archive=System.IO.Compression.ZipFile.OpenRead(bundle.Path);
+            var replay=new RasterReplay(archive);
+            using var logReader=new StreamReader(archive.GetEntry(workName+".jsonl")!.Open());
+            while(logReader.ReadLine() is string record)replay.Read(record);
+            Check(replay.Ready&&replay.Canvas.At(120,30)==expected,"night replay "+replay.Problem);
+            GD.Print("R18 PASS ",testFolder);GetTree().Quit();
         }catch(Exception ex){GD.Print(ex);GetTree().Quit(1);}
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+

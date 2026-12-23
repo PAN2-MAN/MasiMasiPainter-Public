@@ -12,6 +12,7 @@ public partial class Main
     private readonly System.Collections.Generic.Dictionary<string,VBoxContainer> options=new();
     private readonly System.Collections.Generic.List<Button> vectorTools=new();
     private string shownOptions="ブラシ";
+    private System.Action? restoreBrush;
     private void ShowOptions(string name){
         if(shownOptions=="通常選択"&&name!="通常選択"&&!retainRegion.ButtonPressed&&paper.Region!=null){
             SetRegion("clear",null);
@@ -19,6 +20,11 @@ public partial class Main
         }
         if(name!="テキスト"&&CaptionMode||name!="コマ割り"&&ComicMode)ClearLasso();
         shownOptions=name;
+        if(name!="ベクター消しゴム"&&tip==Tip.Eraser&&commonPanel!=null&& !commonPanel.Visible)restoreBrush?.Invoke();
+        if(commonPanel!=null){
+            commonPanel.Visible=name!="ベクター消しゴム";
+            ScheduleStudioLayout();
+        }
         foreach(var pair in options)pair.Value.Visible=pair.Key==name;
         var section=options[name];
         if(name!="ブラシ")section.GetParent().MoveChild(section,0);
@@ -83,7 +89,7 @@ public partial class Main
         Place(rail,0,56,r-1,h);Place(left,r,56,l-1,h);Place(right,end+1,56,w-1,h);
         Place(toolScroll,1,4,r-3,h-8);
         if(commonPanel!=null){
-            float commonHeight=commonPanel.GetCombinedMinimumSize().Y;
+            float commonHeight=commonPanel.Visible?commonPanel.GetCombinedMinimumSize().Y:0;
             Place(commonPanel,8,6,l-16,commonHeight);
             float top=commonHeight+14;
             Place(ls,8,top,l-16,Math.Max(60,h-top-6));
@@ -92,7 +98,9 @@ public partial class Main
             if(brushSettingsScroll!=null)brushSettingsScroll.CustomMinimumSize=new(0,listHeight);
             if(setRail.GetParent() is ScrollContainer setScroll)setScroll.CustomMinimumSize=new(48,listHeight);
         }else Place(ls,8,6,l-16,h-12);
-        Place(rs,8,6,w-16,h-12);
+        float refHeight=Math.Min(270,h*.38f);
+        if(referencePanel!=null)Place(referencePanel,8,6,w-16,refHeight);
+        Place(rs,8,refHeight+12,w-16,h-refHeight-18);
         Place(top,x,56,end-x,54);
         actions.Position=new(Math.Max(0,end-x-actions.GetCombinedMinimumSize().X-10),8);
         View=new Rect2(x,110,end-x,Size.Y-154);
@@ -101,6 +109,8 @@ public partial class Main
     public override void _Ready()
     {
         // Keep controls usable in iPad points on Retina displays.
+        if(OS.GetName()=="Windows"&&DisplayServer.GetName()!="headless")
+            GetWindow().Mode=Window.ModeEnum.Maximized;
         if(OS.GetName()=="iOS"){
             var window=GetWindow();
             window.ContentScaleMode=Window.ContentScaleModeEnum.Disabled;
@@ -147,13 +157,14 @@ public partial class Main
         var box=PanelContent(left,ls);
         ls.HorizontalScrollMode=ScrollContainer.ScrollMode.Auto;
         ls.ClipContents=true;
-        foreach(var title in new[]{"ブラシ","バケツ","入力","補助","作品","編集","ベジェ","描き直し","選択","移動","点編集","スムース","歪み","メッシュ","投げ縄塗り","通常選択","グラデ","線消去","テキスト","コマ割り"}){
+        foreach(var title in new[]{"ブラシ","ベクター消しゴム","バケツ","設定","補助","編集","ベジェ","描き直し","選択","移動","点編集","スムース","歪み","メッシュ","投げ縄塗り","通常選択","グラデ","線消去","テキスト","コマ割り"}){
             var section=Put(box,new VBoxContainer{Visible=title=="ブラシ"});
             options.Add(title,section);
             if(title!="ブラシ")Put(section,new Label{Text=title});
         }
         var group=new ButtonGroup();
         Tip brush=Tip.Round;
+        restoreBrush=()=>tip=brush;
         Button Tool(string name,Action click)
         {
             var b=Btn(tools,name,()=>{ShowOptions(name=="バケツ"?"バケツ":"ブラシ");click();},44); b.ToggleMode=true;b.ButtonGroup=group;
@@ -166,30 +177,37 @@ public partial class Main
             StartRegion("通常選択");
             regionShape.Selected=mode;regionShape.EmitSignal(OptionButton.SignalName.ItemSelected,mode);
         }
-        void Section(string title,string label,bool vectorOnly=true){
+        Button Section(string title,string label,bool vectorOnly=true){
             var shortcut=Btn(tools,label,()=>{
                 ShowOptions(title);
                 if(title=="投げ縄塗り")StartLasso();
+                if(title=="コマ割り")OpenComicTool();
             },44);
             shortcut.AddThemeFontSizeOverride("font_size",9);
             shortcut.AutowrapMode=TextServer.AutowrapMode.Arbitrary;shortcut.ClipText=true;shortcut.TooltipText=title;
             StyleRailButton(shortcut,label);
             shortcut.ToggleMode=vectorOnly;
             if(vectorOnly)vectorTools.Add(shortcut);
+            return shortcut;
         }
         Section("投げ縄塗り","投げ縄\n塗り",false);
         bucketTool=Tool("バケツ",()=>{ClearLasso();ClearSelection();pickingColor=false;bucket=true;}); brushTool=pen; rubberTool=eraser;
         var autoSelect=Tool("自動\n選択",()=>ChooseRegion(3));
-        var rasterSelect=Tool("投げ縄",()=>ChooseRegion(0));
+        int rasterSelectionShape=0;
+        var rasterSelect=Tool("投げ縄",()=>ChooseRegion(rasterSelectionShape));
+        BindSelectionMenu(rasterSelect,mode=>{rasterSelectionShape=mode switch{0=>0,1=>1,2=>2,_=>5};ChooseRegion(rasterSelectionShape);},false);
         var moveTool=Tool("移動",()=>ChooseRegion(4));
         var scaleTool=Tool("拡大\n縮小",()=>ChooseRegion(6));
         Section("コマ割り","コマ割り",false);
-        Tool("テキスト",()=>BeginCaption(false));
+        Tool("テキスト",ArmCaption);
         Tool("スポイト",()=>{ClearLasso();ClearSelection();bucket=false;pickingColor=true;});
         var gradientTool=Tool("グラデ",()=>StartRegion("グラデ"));Section("編集","編集");Section("ベジェ","ベジェ");Section("描き直し","描き\n直し");
-        Section("選択","選択");Section("移動","移動\n変形");Section("点編集","点編集");
-        Section("線消去","線消去\n設定");Section("スムース","スムース");Section("歪み","歪み");Section("メッシュ","メッシュ");
-        Section("入力","入力",false);Section("補助","補助",false);Section("作品","作品",false);
+        var vectorSelect=Section("選択","選択");
+        BindSelectionMenu(vectorSelect,mode=>{ShowOptions("選択");SelectionMode(false);vectorSelectionShape=mode;},true);
+        vectorSelect.Pressed+=()=>{if(paper.IsVector)SelectionMode(false);};
+        Section("移動","移動\n変形");Section("点編集","点編集");
+        Section("スムース","スムース");Section("歪み","歪み");Section("メッシュ","メッシュ");
+        Section("補助","補助",false);Section("設定","設定",false);
         var common=commonPanel=Put(left,new VBoxContainer());
         common.AddThemeConstantOverride("separation",4);box=common;
         AddColorSlots(box);
@@ -226,7 +244,7 @@ public partial class Main
         var brushes=new ButtonGroup();
         var presets=new (Tip kind,string label)[]{
             (Tip.Round,"丸ペン"),(Tip.Square,"四角ブラシ"),(Tip.Marker,"マーカー"),
-            (Tip.RoundBrush,"標準ブラシ"),(Tip.DirectionSquare,"四角ブラシ（黒海苔）"),(Tip.Stepped,"書き文字ペン"),
+            (Tip.RoundBrush,"標準ブラシ"),(Tip.DirectionSquare,"修正ペン"),(Tip.Stepped,"書き文字ペン"),
             (Tip.Outline,"フチ付きブラシ"),(Tip.Rainbow,"虹ペン（メインのみ）"),(Tip.Rainbow,"虹ペン（両色変化）"),
             (Tip.Bubble,"吹き出しペン"),(Tip.SoftOutline,"ぼかしフチペン"),
             (Tip.Airbrush,"エアブラシ"),(Tip.GrainAir,"エアブラシ（粒子）"),
@@ -248,7 +266,7 @@ public partial class Main
                     spin.Value=saved.size;alpha.Value=saved.opacity;pressure.ButtonPressed=saved.pressure;
                 }else{
                     spin.Value=12;alpha.Value=100;
-                    pressure.ButtonPressed=kind is Tip.Round or Tip.RoundBrush or Tip.Stepped or Tip.CopicBrush;
+                    pressure.ButtonPressed=kind is Tip.Round or Tip.RoundBrush or Tip.Stepped or Tip.CopicBrush or Tip.SoftOutline;
                 }
                 activePreset=label;
             }
@@ -268,7 +286,7 @@ public partial class Main
             button.ClipText=true;button.TooltipText=label;button.AddThemeFontSizeOverride("font_size",11);button.ToggleMode=true;button.ButtonGroup=brushes;button.ButtonPressed=kind==Tip.Round;
             choices[label]=button;
         }
-        string[] basicOrder={"標準ブラシ","書き文字ペン","四角ブラシ","四角ブラシ（黒海苔）","丸ペン","マーカー"};
+        string[] basicOrder={"標準ブラシ","書き文字ペン","四角ブラシ","修正ペン","丸ペン","マーカー"};
         for(int i=0;i<basicOrder.Length;i++)slots.MoveChild(choices[basicOrder[i]],i);
         var settingsRow=Put(box,new HBoxContainer());
         reorder=Btn(settingsRow,"並べ替え",()=>ArrangeBrushes(reorder),30);
@@ -284,6 +302,7 @@ public partial class Main
         };
         SyncBrushChoices=()=>{
             bool v=paper.IsVector;
+            SyncVectorEraserControls();
             autoSelect.Visible=moveTool.Visible=scaleTool.Visible=rasterSelect.Visible=gradientTool.Visible=tonePanel.Visible=regionErase.Visible=!v;
             if(v && (shownOptions=="通常選択"||shownOptions=="グラデ")){ClearLasso();ShowOptions("ブラシ");}
             foreach(var shortcut in vectorTools)shortcut.Visible=v;
@@ -326,37 +345,45 @@ public partial class Main
 
 
         var layersBox=PanelContent(right,rs);
+        BuildReference();
         rs.HorizontalScrollMode=ScrollContainer.ScrollMode.ShowNever;
         AddGuides(options["補助"]);
         Put(options["バケツ"],protectEdge);
         Put(options["バケツ"],transparentPaint);Put(options["バケツ"],splitPaint);
         foreach(int value in gaps)gap.AddItem(value==0?"隙間 OFF":$"隙間 {value}px");
-        gap.Select(3);Put(options["バケツ"],gap);
+        gap.Select(4);Put(options["バケツ"],gap);
         Put(layersBox,new Label{Text="レイヤー"});
         AddCompositionControls(layersBox);
         Put(layersBox,layerRows);
-        SetupLayerGestures();
+        SetupLayerGestures();BuildBackdrop(layersBox);
         layerRows.ItemSelected+=i=>selector.EmitSignal(OptionButton.SignalName.ItemSelected,layers.Count-1-(int)i);
         Put(layersBox,selector);selector.Visible=false;selector.ItemSelected+=i=>LayerSetting("active_layer="+i,()=>{ClearLasso();ClearSelection();CancelTap();Finish();int from=selected;selected=(int)i;TraceReplayLayer("select",from);RefreshLayers();});
         AddLayerProperties(layersBox);
-        AddLayerControls(layersBox);
+        AddLayerControls(layersBox);SetupImageImport();
         AddSelectionControls(options["編集"]);
         AddLassoControls(options["投げ縄塗り"]);AddRegionControls();CaptionControls(options["テキスト"]);ComicControls(options["コマ割り"]);
-        AddLineEraseControls(options["線消去"]);
+        AddVectorEraserControls(options["ベクター消しゴム"]);
         Btn(layersBox,"削除復元",()=>{if(removed!=null)Structure("restore",Math.Min(removedIndex,layers.Count),removed.GroupId);else Result("unchanged","nothing_deleted");}).Visible=false;
         
         Put(options["バケツ"],all);Put(options["バケツ"],vector);
-        Put(options["入力"],tapFill); Put(options["入力"],early); Put(options["入力"],palm); Put(options["入力"],allowFinger);
-        Put(options["入力"],autoHold);Put(options["入力"],new Label{Text="スムースの強さ（%）"});Put(options["入力"],holdStrength);
+        SetupCanvasSettings();
+        var inputSettings=Put(options["設定"],new VBoxContainer());
+        Put(inputSettings,new Label{Text="入力と指の操作"});
+        Put(inputSettings,tapFill); Put(inputSettings,early); Put(inputSettings,palm); Put(inputSettings,allowFinger);
+        Put(inputSettings,autoHold);Put(inputSettings,new Label{Text="スムースの強さ（%）"});Put(inputSettings,holdStrength);
         SetupInputPreferences();
         autoHold.Toggled+=on=>diagnostics?.Write("hold_enabled",0,on.ToString());
         holdStrength.ValueChanged+=v=>diagnostics?.Write("hold_strength",0,v.ToString());
 
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--touch-test"))Callable.From(TestTouch).CallDeferred();
+        if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--dialog-test"))Callable.From(TestDialogBounds).CallDeferred();
         AddWorks();RefreshLayers();WatchSettings(this);
         if(OS.GetCmdlineUserArgs().Length==0){BuildHome();ShowHome();}
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--caption-test"))Callable.From(TestCaption).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--library-test"))Callable.From(TestLibrary).CallDeferred();
+        if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--canvas-settings-test"))Callable.From(TestCanvasSettings).CallDeferred();
+        if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--image-import-test"))Callable.From(TestImageImport).CallDeferred();
+        if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--normal-menu-test"))Callable.From(TestNormalLayerMenu).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--home-test"))Callable.From(TestHome).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--tooltouch-test"))Callable.From(TestToolTouch).CallDeferred();
         Put(head,highlight);
@@ -377,6 +404,8 @@ public partial class Main
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--overhead-test"))Callable.From(TestOverhead).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--vectorcut-test"))Callable.From(TestVectorCutReplay).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--vectorerase-test"))Callable.From(TestVectorEraseReplay).CallDeferred();
+        if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--finger-erase-test"))Callable.From(TestFingerEraseReplay).CallDeferred();
+        if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--lasso-test"))Callable.From(TestLassoPaint).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--vectorfill-test"))Callable.From(TestVectorFillReplay).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--vectorreplay-test"))Callable.From(TestVectorReplay).CallDeferred();
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--response-test"))Callable.From(TestResponseProfiles).CallDeferred();
@@ -392,5 +421,10 @@ public partial class Main
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--stroke-test"))Callable.From(TestStroke).CallDeferred();
     }
 }
+
+
+
+
+
 
 

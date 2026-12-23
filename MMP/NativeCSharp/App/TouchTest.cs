@@ -81,13 +81,27 @@ public partial class Main
         }
         Checkpoint("pen guard");
         allowFinger.SetPressedNoSignal(false);
+        tip=Tip.Round;
+        var fp=(c-Origin)/CanvasScale;
+        int fx=(int)fp.X,fy=(int)fp.Y;
+        paper.Begin(0xff000000,255);paper.Line(fp.X,fp.Y,20,fp.X,fp.Y,20,Tip.Round);paper.End();
+        uint original=paper.At(fx,fy);
+        Touch(0,true,c,2500);Slide(0,c+new Vector2(16,0),1);
+        ok &= fingerErasing && paper.At(fx,fy)!=original;
+        Touch(1,true,c+new Vector2(80,30),2510);
+        ok &= !fingerErasing && paper.At(fx,fy)==original;
+        Touch(1,false,c,2520);Touch(0,false,c,2530);
+        Touch(0,true,c,2600);Slide(0,c+new Vector2(16,0),1);Touch(0,false,c,2650);
+        ok &= !fingerErasing && paper.At(fx,fy)!=original && tip==Tip.Round;
+        Checkpoint("finger erase and cancellation");
         foreach(var kind in new[]{Tip.Round,Tip.Square,Tip.Marker,Tip.Airbrush,Tip.Eraser}){
+            guardUntil=0; // Each case starts with a fresh contact sequence.
             tip=kind;
             Touch(0,true,c,3000);
             Slide(0,c+new Vector2(16,0),1);
-            ok &= active<0 && !drawing;
+            ok &= active==0 && drawing && fingerErasing;
             Slide(0,c+new Vector2(20,0),.15f);
-            ok &= drawing && active==0 && penId==0;
+            ok &= drawing && active==0 && penId==0 && !fingerErasing;
             Slide(0,c+new Vector2(30,0),.39f);
             Touch(0,true,c+new Vector2(31,0),3005);
             ok &= drawing && active==0;
@@ -101,6 +115,7 @@ public partial class Main
                 last.DistanceTo((c+new Vector2(60,0)-Origin)/CanvasScale)<.01f;
             Touch(0,false,c,3050);
             ok &= !drawing && active<0;
+            Checkpoint("late pen "+kind);
         }
         tip=Tip.Round;
         Touch(0,true,c,4000);

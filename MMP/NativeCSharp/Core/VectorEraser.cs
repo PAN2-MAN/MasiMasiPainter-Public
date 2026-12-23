@@ -21,7 +21,7 @@ public sealed partial class Paper
         };
 
     // A gesture is one history entry. Filled contours are handled separately in V09.
-    public void EraseVector(IReadOnlyList<InkPoint> gesture,Func<Guid>? newId=null)
+    public void EraseVector(IReadOnlyList<InkPoint> gesture,Func<Guid>? newId=null,bool preserveSamples=true)
     {
         if(!IsVector || Locked || !Visible || draft!=null || gesture.Count==0)return;
         bool Removed(InkPoint p)
@@ -43,13 +43,13 @@ public sealed partial class Paper
                 var parts=CutFill(s,masks??=BrushMasks(gesture),newId);
                 after.AddRange(parts);changed|=parts.Count!=1 || parts[0]!=s;
             }
-            else changed|=CutStroke(s,Removed,after,newId);
+            else changed|=CutStroke(s,Removed,after,newId,preserveSamples);
         }
         if(!changed)return;
         var edit=new Edit(0,null,null,before,after.ToArray());
         ApplyEdit(edit,true);RecordVector(edit);
     }
-    private static bool CutStroke(VectorShape s,Func<InkPoint,bool> Removed,List<VectorShape> after,Func<Guid>? newId=null)
+    private static bool CutStroke(VectorShape s,Func<InkPoint,bool> Removed,List<VectorShape> after,Func<Guid>? newId=null,bool preserveSamples=false)
     {
             var ranges=new List<(double start,double end)>();var pieces=new List<List<InkPoint>>();List<InkPoint>? current=null;
             bool cut=false;
@@ -72,7 +72,8 @@ public sealed partial class Paper
             int index=0;
             foreach(var piece in pieces)
             {
-                var range=ranges[index];after.Add(Fragment(s,piece,range.start,range.end,index++==0?s.Id:newId?.Invoke()));
+                var range=ranges[index];var id=index++==0?s.Id:newId?.Invoke();
+                after.Add(preserveSamples?PreservedLineFragment(s,range.start,range.end,id):Fragment(s,piece,range.start,range.end,id));
             }
             return true;
     }

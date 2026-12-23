@@ -39,15 +39,20 @@ public partial class Main
         }
         foreach(Node node in brushSlots.GetChildren())w.Write(brushKeys[((Button)node).Text]);
     }
-    private Action ReadDetails(BinaryReader r){
+    private Action ReadDetails(BinaryReader r,double? legacySoftSize=null){
         bool Flag()=>r.ReadByte() switch{0=>false,1=>true,_=>throw new InvalidDataException()};
         double Number(SpinBox field){
             double n=r.ReadDouble();
-            if(!double.IsFinite(n)||n<field.MinValue-1e-5||n>field.MaxValue+1e-5)throw new InvalidDataException();
+            bool legacyWidth=legacySoftSize.HasValue&&field==softWidth;
+            if(!double.IsFinite(n)||n<(legacyWidth?1:field.MinValue)-1e-5||n>(legacyWidth?500:field.MaxValue)+1e-5)throw new InvalidDataException();
             return n;
         }
         var numbers=DetailNumbers();var checks=DetailChecks();var colors=DetailColors();
         var a=Array.ConvertAll(numbers,Number);var b=Array.ConvertAll(checks,_=>Flag());
+        if(legacySoftSize is double size){
+            int i=Array.IndexOf(numbers,softWidth);
+            a[i]=Math.Clamp(a[i]*100/Math.Max(1,size),softWidth.MinValue,softWidth.MaxValue);
+        }
         var c=Array.ConvertAll(colors,_=>r.ReadUInt32());
         var restored=new Dictionary<Tip,AirbrushSettings>();
         foreach(var kind in MediaKinds){

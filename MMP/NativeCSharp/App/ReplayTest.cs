@@ -27,7 +27,8 @@ public partial class Main
                     DetailProfile.AdjustDensity=true;DetailProfile.Density=50;DetailProfile.DensityPressure.Enabled=true;
                 }
                 if(tool==Tip.Water)DetailProfile.Mix=new(3,35,70,50,35,true);
-                Response.AlphaPressure.Enabled=Response.AlphaSpeed.Enabled=tool is Tip.Square or Tip.Marker or Tip.Airbrush;
+                Response.AlphaPressure.Enabled=Response.AlphaSpeed.Enabled=tool is Tip.Round or Tip.Square or Tip.Marker or Tip.Airbrush;
+                if(tool==Tip.Round){DetailProfile.AdjustOpacity=true;Response.WidthPressure.Enabled=true;}
                 Response.AlphaSpeed.Set(new[]{new CurvePoint(0,100),new CurvePoint(100,40)});
                 if(tool is Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker)SwitchMedia(tool);
                 if(tool==Tip.Marker){
@@ -36,12 +37,19 @@ public partial class Main
                 }
                 var pos=View.GetCenter()+new Vector2(0,index++);
                 _Input(new InputEventMouseButton{ButtonIndex=MouseButton.Left,Position=pos,Pressed=true});
+                void CheckZero(float dx){
+                    _Input(new InputEventMouseMotion{Position=pos+new Vector2(dx,0),Pressure=0,ButtonMask=MouseButtonMask.Left});
+                    if(previousForce!=InputPressure.NormalizeStylus(0)||previousForce>.00001f)
+                        throw new Exception("zero pressure "+tool+" "+dx);
+                }
+                CheckZero(0);
                 if(tool==Tip.Round){
                     _Input(new InputEventMouseMotion{Position=pos+new Vector2(2,0),Pressure=.1f});
                     PollCorrection(stillSince+1000);
                     if(corrected!=null)throw new Exception("short hold");
                 }
                 for(int i=1;i<=8;i++)_Input(new InputEventMouseMotion{Position=pos+new Vector2(i*3,i%3),Pressure=.1f*i});
+                CheckZero(25);
                 if(tool==Tip.Square&&holdActive)throw new Exception("square hold");
                 if(tool is Tip.Round or Tip.Marker or Tip.Eraser){
 
@@ -125,10 +133,26 @@ public partial class Main
                 if(selected!=3||paper.FolderId!=folderId||layers.Count!=5)throw new Exception("folder paste");
             }
             using(var scope=diagnostics.Use(diagnostics.Begin("command","comic"))){
-                comicX.Value=2;comicY.Value=3;CreateGrid();
+                SetComicCreateMode(true);
+                if(comicPage.Visible||!comicStrip.Visible)throw new Exception("comic tabs");
+                SetComicCreateMode(false);
+                var sample=new ComicGrid(1,1,10,5,5,2,true,0xff000000) {OutsideColor=0xff332211};
+                var comicSample=sample.Create(80,80)??throw new Exception("comic color create");
+                if(comicSample.At(0,0)!=sample.OutsideColor)throw new Exception("comic outside color");
+                using(var stream=new MemoryStream()){
+                    Paper.SaveWork(stream,new[]{comicSample},0);stream.Position=0;
+                    var loaded=Paper.LoadWork(stream,out int version);
+                    if(version!=21||loaded.layers[0].Frame?.OutsideColor!=sample.OutsideColor||
+                        loaded.layers[0].ChangeFrame(false,0,0,0,0,false)<=0)throw new Exception("comic color roundtrip");
+                }
+                var previousDrawing=paper;
+                comicX.Value=2;comicY.Value=3;comicWhite.SetPressedNoSignal(false);CreateGrid();
+                ReturnAfterComic(previousDrawing);
+                if(paper!=previousDrawing||shownOptions!="ブラシ")throw new Exception("comic return");
             }
             selector.EmitSignal(OptionButton.SignalName.ItemSelected,4);
             using(var scope=diagnostics.Use(diagnostics.Begin("command","comic_edit"))){
+                if(ComicReturnLayer().Frame!=null)throw new Exception("comic return layer");
                 FrameAction(false,0,0,0,0);
                 if(paper.At(1,1)!=uint.MaxValue)throw new Exception("outside");
                 FrameAction(false,0,0,0,0);

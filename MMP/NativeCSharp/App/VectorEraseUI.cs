@@ -7,6 +7,34 @@ namespace MasiMasiPainter.App;
 public partial class Main
 {
     private LineEraseMode? lineErase;
+    private VBoxContainer? vectorEraserPanel;
+    private readonly OptionButton vectorEraserMode=new();
+    private SpinBox? vectorEraserSize;
+    private CheckBox? vectorEraserPressure;
+    private void AddVectorEraserControls(Node parent)
+    {
+        vectorEraserPanel=Put(parent,new VBoxContainer());
+        Put(vectorEraserPanel,new Label{Text="ベクター消しゴム"});
+        Put(vectorEraserPanel,vectorEraserMode);
+        foreach(string label in new[]{"なぞった部分","交点まで","一筆全体"})vectorEraserMode.AddItem(label);
+        vectorEraserMode.ItemSelected+=i=>diagnostics?.Write("vector_eraser_mode",0,i.ToString());
+        Put(vectorEraserPanel,new Label{Text="消しゴムの太さ（px）"});
+        vectorEraserSize=Put(vectorEraserPanel,new SpinBox{MinValue=1,MaxValue=15000,Step=1});
+        vectorEraserSize.ValueChanged+=v=>spin.Value=v;
+        vectorEraserPressure=Put(vectorEraserPanel,new CheckBox{Text="筆圧で太さを変える"});
+        vectorEraserPressure.Toggled+=v=>pressure.ButtonPressed=v;
+        SyncVectorEraserControls();
+    }
+    private void SyncVectorEraserControls()
+    {
+        if(vectorEraserPanel==null)return;
+        if(paper.IsVector&&tip==Tip.Eraser){
+            if(vectorEraserSize!=null)vectorEraserSize.SetValueNoSignal(spin.Value);
+            vectorEraserPressure?.SetPressedNoSignal(pressure.ButtonPressed);
+            if(shownOptions!="ベクター消しゴム")ShowOptions("ベクター消しゴム");
+        }else if(shownOptions=="ベクター消しゴム")ShowOptions("ブラシ");
+    }
+    private int eraseModeAtStart;
     private void AddLineEraseControls(Node parent)
     {
         var options=Put(parent,new OptionButton());
@@ -46,7 +74,8 @@ public partial class Main
     {
         erasingVector=true;drawing=true;eraseGesture.Clear();
         eraseGesture.Add(new(p.X,p.Y,width/2,1));
-        diagnostics?.Write("brush_erase_v1",0,System.FormattableString.Invariant($"{selected} {paper.GroupId:N} {p.X:R} {p.Y:R} {width/2:R}"));
+        eraseModeAtStart=vectorEraserMode.Selected;
+        diagnostics?.Write(eraseModeAtStart==1?"brush_erase_center_v3":"brush_erase_mode_v2",0,System.FormattableString.Invariant($"{selected} {paper.GroupId:N} {p.X:R} {p.Y:R} {width/2:R} {eraseModeAtStart}"));
     }
     private void ContinueVectorErase(Vector2 p,float radius,float pressure)
     {
@@ -65,7 +94,11 @@ public partial class Main
     {
         if(!erasingVector)return;
         erasingVector=false;
-        try{RecordErase(next=>paper.EraseVector(eraseGesture,next));}
+        try{RecordErase(next=>{
+            if(eraseModeAtStart==0)paper.EraseVector(eraseGesture,next);
+            else if(eraseModeAtStart==1)paper.EraseToCenterIntersection(eraseGesture,next);
+            else paper.EraseLineGesture(eraseGesture,LineEraseMode.Stroke,next);
+        });}
         catch(System.InvalidOperationException ex){diagnostics?.Error("erase",ex);status.Text=ex.Message;}
         eraseGesture.Clear();
         QueueRedraw();UpdateThumbnail();

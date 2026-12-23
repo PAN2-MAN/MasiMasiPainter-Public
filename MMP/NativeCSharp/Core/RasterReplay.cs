@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
@@ -42,6 +43,9 @@ public sealed partial class RasterReplay
     public int UnchangedErases {get;private set;}
     private readonly System.Collections.Generic.List<InkPoint> erasePoints=new();
     private LineEraseMode? lineMode;
+    private LineEraseMode? brushLineMode;
+    private bool preserveEraseSamples;
+    private bool centerIntersection;
     private bool eraseEnded;
     public int VectorFills {get;private set;}
     private VectorFillInput? pendingVector;
@@ -74,6 +78,12 @@ public sealed partial class RasterReplay
     private ScreenTone? tone;
     private InkStyle toneInk;
     private bool toneDelta;
+    private bool toneNonZero;
+    private InkStyle? lassoFill,lassoBorder;
+    private bool lassoErase,lassoDelta;
+    private int lassoSize;
+    private long lassoId;
+    private readonly List<InkPoint> lassoTrace=new();
     public int Tones{get;private set;}
     public bool Ready=>previewGrid.Count==0&&selectionPoints.Count==0&&regionDelta==null&&tone==null&&!vectorAction && !cutting && !pasting && smoothing==0 &&!needOpen && erasePoints.Count==0 && !needLoad && !needLoaded && expectedHistory.Count==0 && refusal==0 && pendingLayerDelta==0 && nextLayer<0 && waitingTap==0 && fillOp==0 && Problem=="" && blank && (closed || snapshot) && op==0 && (Tones>0||VectorErases>0 || Strokes>0 || Fills>0 || Refusals>0 || PropertyChanges>0 || Undos+Redos>0 || Pastes>0 || Cuts>0);
     private bool snapshot,blank,closed,points,changed,started;
@@ -151,6 +161,7 @@ public sealed partial class RasterReplay
             Require(kind=="data_change"&&key==regionOp&&detail==regionDelta,"region_delta");
             regionDelta=null;return;
         }
+        if(lassoFill!=null)Require(key==lassoId&&kind is "lasso_fill_points_v1" or "data_change" or "region_paint","lasso_interrupted");
         if(previewGrid.Count>0)Require(key==regionOp&&kind is "preview_grid_v1" or "preview_copy_v1" or "preview_copy_v2" or "transform_apply_v2","preview_incomplete");
         if(selectionPoints.Count>0)Require(key==regionOp&&kind is "select_points_v1" or "select_apply_v1" or "select_apply_v2" or "select_apply_v3" or "select_apply_v4","selection_incomplete");
         if(expectedHistory.Count!=0){
@@ -189,14 +200,15 @@ public sealed partial class RasterReplay
                 var m=BrushMaterial.Decode(detail);
                 materials[m.Id]=m;break;
             }
-            case "gradient_apply_v1":case "filter_apply_v1":case "frame_action_v1":case "comic_edit_v1":case "folder_copy_v1":case "preview_grid_v1":case "preview_copy_v1":case "preview_copy_v2":case "transform_apply_v2":case "select_points_v1":case "select_apply_v1":case "select_apply_v2":case "select_apply_v3":case "select_apply_v4":case "selection_paint_v1":case "raster_clip_v1":case "region_move_v1":case "raster_paste_v1":
+            case "gradient_apply_v1":case "filter_apply_v1":case "frame_action_v1":case "comic_edit_v1":case "folder_copy_v1":case "preview_grid_v1":case "preview_copy_v1":case "preview_copy_v2":case "transform_apply_v2":case "select_points_v1":case "select_apply_v1":case "select_apply_v2":case "select_apply_v3":case "select_apply_v4":case "selection_paint_v1":case "raster_clip_v1":case "region_move_v1":case "raster_paste_v1":case "image_import_v1":
                 ReplayRegion(kind,detail,key);break;
-            case "comic_grid_v1":{
+            case "comic_grid_v1":case "comic_grid_v2":{
                 var a=detail.Split(' ');
-                Require(a.Length==10&&key>0&&identified&&op==0&&fillOp==0&&layers.Count<100,"comic_target");
+                Require(a.Length==(kind=="comic_grid_v2"?11:10)&&key>0&&identified&&op==0&&fillOp==0&&layers.Count<100,"comic_target");
                 int N(int i)=>int.Parse(a[i],CultureInfo.InvariantCulture);
                 var comicId=Guid.ParseExact(a[0],"N");
                 var grid=new ComicGrid(N(1),N(2),N(3),N(4),N(5),N(6),bool.Parse(a[7]),uint.Parse(a[8],CultureInfo.InvariantCulture),bool.Parse(a[9]));
+                if(kind=="comic_grid_v2")grid=grid with{OutsideColor=uint.Parse(a[10],CultureInfo.InvariantCulture)|0xff000000};
                 var page=grid.Create(Canvas.Width,Canvas.Height);
                 Require(page!=null&&comicId!=Guid.Empty&&!layers.Exists(l=>l.GroupId==comicId),"comic_invalid");
                 page!.GroupId=comicId;page.Journal=Canvas.Journal;page.FolderId=Canvas.IsFolder?Canvas.GroupId:Canvas.FolderId;
@@ -206,7 +218,8 @@ public sealed partial class RasterReplay
                 pendingLayerDelta=layerOperation=key;nextLayer=0;PropertyChanges++;break;
             }
             case "text_start":break;
-            case "text_commit":throw new InvalidDataException("text_excluded");
+            case "background_change":throw new InvalidDataException("background_excluded");case "text_commit":
+            case "text_move":throw new InvalidDataException("text_excluded");
             case "stack_filter_v1":{
                 Require(key>0&&identified&&op==0&&fillOp==0&&Blocked==null,"stack_filter_target");
                 var parts=detail.Split(' ',3);
@@ -503,17 +516,32 @@ public sealed partial class RasterReplay
                 Require(detail.Contains(" direction=edit kind=layers layer=work "),"layer_change");
                 pendingLayerDelta=0;break;
             case "layer" when identified:LayerRow(detail);break;
-            case "brush_erase_v1":case "line_erase_v1":
+            case "finger_erase_cancel_v1":
+                Require(key==op&&started&&!changed,"finger_erase_cancel");
+                if(Canvas.IsVector){Require(erasePoints.Count>0,"finger_erase_vector");erasePoints.Clear();}
+                else Canvas.RewindLiveRaster();
+                rawHeldBrush=null;op=0;started=points=changed=false;replacementLeft=-1;
+                break;
+            case "brush_erase_v1":case "line_erase_v1":case "brush_erase_mode_v2":case "brush_erase_center_v3":
                 bool line=kind=="line_erase_v1";
                 Require(blank && Canvas.IsVector && key>0 && !started && fillOp==0 && erasePoints.Count==0 &&
                     (line?op==0:op==key && Blocked==null),"erase_origin");
                 var args=detail.Split(' ');
                 var inv=CultureInfo.InvariantCulture;
-                Require(args.Length==(line?6:5) && args[0]==Selected.ToString(inv) && args[1]==Canvas.GroupId.ToString("N"),"erase_target");
+                bool brushMode=kind is "brush_erase_mode_v2" or "brush_erase_center_v3";
+                centerIntersection=kind=="brush_erase_center_v3";
+                Require(args.Length==(line||brushMode?6:5) && args[0]==Selected.ToString(inv) && args[1]==Canvas.GroupId.ToString("N"),"erase_target");
                 float ex=float.Parse(args[2],inv),ey=float.Parse(args[3],inv),radius=float.Parse(args[4],inv);
                 Require(Math.Abs(ex)<=20000 && Math.Abs(ey)<=20000 && radius>0 && radius<=2500,"erase_position");
                 erasePoints.Add(new(ex,ey,radius,1));
-                if(line){
+                brushLineMode=null;
+                preserveEraseSamples=brushMode;
+                if(brushMode){
+                    int mode=int.Parse(args[5],inv);Require(mode is >=0 and <=2,"erase_mode");
+                    Require(!centerIntersection||mode==1,"erase_center_mode");
+                    brushLineMode=mode==1?LineEraseMode.ToIntersection:mode==2?LineEraseMode.Stroke:null;
+                    started=points=true;
+                }else if(line){
                     int mode=int.Parse(args[5],inv);Require(mode is >=0 and <=2,"erase_mode");
                     lineMode=(LineEraseMode)mode;op=key;
                 }else started=points=true;
@@ -523,7 +551,40 @@ public sealed partial class RasterReplay
             case "erase_end_v1":
                 Require(key==op && erasePoints.Count>0,"erase_end");
                 FinishVectorEdit(detail,true);eraseEnded=true;break;
-            case "tone_v1":{
+            case "lasso_fill_v1":{
+                var f=detail.Split(' ');
+                Require(f.Length==8&&key>0&&blank&&Blocked==null&&!Canvas.IsVector&&lassoFill==null&&op==0,"lasso_origin");
+                var culture=CultureInfo.InvariantCulture;
+                Require(int.Parse(f[0],culture)==Selected,"lasso_target");
+                byte opacity=byte.Parse(f[2],culture);float width=float.Parse(f[6],culture);
+                lassoSize=int.Parse(f[7],culture);
+                Require(lassoSize is >=3 and <=1000000&&float.IsFinite(width)&&width>0&&width<=15000,"lasso_size");
+                lassoFill=new(uint.Parse(f[1],culture),opacity,Tip.Round,width,0);
+                lassoErase=bool.Parse(f[3]);lassoBorder=bool.Parse(f[4])?new InkStyle(uint.Parse(f[5],culture),opacity,Tip.Round,width,0):null;
+                lassoId=key;lassoDelta=false;lassoTrace.Clear();break;
+            }
+            case "lasso_fill_points_v1":{
+                Require(lassoFill!=null&&key==lassoId&&detail.Length<=684,"lasso_packet");
+                var packet=Convert.FromBase64String(detail);
+                Require(packet.Length==Math.Min(64,lassoSize-lassoTrace.Count)*8&&packet.Length>0,"lasso_length");
+                for(int i=0;i<packet.Length;i+=8){
+                    float x=BinaryPrimitives.ReadSingleLittleEndian(packet.AsSpan(i)),y=BinaryPrimitives.ReadSingleLittleEndian(packet.AsSpan(i+4));
+                    Require(Math.Abs(x)<=100000&&Math.Abs(y)<=100000,"lasso_coordinate");
+                    lassoTrace.Add(new(x,y,1,1));
+                }
+                break;
+            }
+            case "data_change" when lassoFill!=null:
+                Require(key==lassoId&&!lassoDelta&&detail.Contains("kind=raster ")&&detail.Contains("direction=edit "),"lasso_delta");
+                lassoDelta=true;break;
+            case "region_paint" when lassoFill!=null:{
+                Require(key==lassoId&&lassoTrace.Count==lassoSize,"lasso_incomplete");
+                int painted=Canvas.RegionPaint(lassoFill.Value,lassoErase,lassoTrace,border:lassoBorder,nonZero:true);
+                Require(detail.StartsWith($"action=lasso changed={painted} ",StringComparison.Ordinal)&&lassoDelta==(painted>0),"lasso_result");
+                lassoFill=lassoBorder=null;lassoTrace.Clear();Strokes++;break;
+            }
+            case "tone_v1":case "tone_v2":{
+                toneNonZero=kind=="tone_v2";
                 Require(tone==null&&blank&&Blocked==null&&!Canvas.IsVector&&op==0&&fillOp==0&&key>0,"tone_origin");
                 var fields=detail.Split(' ');
                 Require(fields.Length==7,"tone_format");
@@ -550,7 +611,7 @@ public sealed partial class RasterReplay
                 Require(key==toneId&&!toneDelta&&detail.Contains("kind=raster ")&&detail.Contains("direction=edit "),"tone_delta");toneDelta=true;break;
             case "region_paint" when tone!=null:{
                 Require(key==toneId&&tonePoints.Count==toneSize,"tone_incomplete");
-                int painted=Canvas.RegionPaint(toneInk,polygon:tonePoints,tone:tone);
+                int painted=Canvas.RegionPaint(toneInk,polygon:tonePoints,tone:tone,nonZero:toneNonZero);
                 Require(detail.StartsWith($"action=tone changed={painted} ",StringComparison.Ordinal)&&toneDelta==(painted>0),"tone_result");
                 tone=null;tonePoints.Clear();Tones++;break;
             }
@@ -781,7 +842,9 @@ public sealed partial class RasterReplay
             if(erase){
                 var p=erasePoints[0];
                 if(lineMode is LineEraseMode mode)Canvas.EraseLine(new(p.X,p.Y),p.Radius,mode,Next);
-                else Canvas.EraseVector(erasePoints,Next);
+                else if(centerIntersection)Canvas.EraseToCenterIntersection(erasePoints,Next);
+                else if(brushLineMode is LineEraseMode brushMode)Canvas.EraseLineGesture(erasePoints,brushMode,Next);
+                else Canvas.EraseVector(erasePoints,Next,preserveEraseSamples);
                 Require(ids.Count==0 && VectorFillTrace.Geometry(Canvas,true)==detail[..cut],"erase_geometry");
                 Require(actual==vectorDelta,"erase_history");
                 changed=actual!=null;vectorDelta=null;return;
@@ -898,7 +961,7 @@ public sealed partial class RasterReplay
             int ratio=fill?int.Parse(a[^1][4..],c):100;Require(ratio is >=0 and <=100,"bubble_fill");
             Require(pencilTiltSpread==0||tip==Tip.Pencil,"pencil_tilt_tool");
             var decor=new DecorSettings(uint.Parse(a[baseLength],c),I(1),I(2),B(3),I(4),B(5),B(6),I(7),B(8),I(9),I(10),ratio,pencilTiltSpread);
-            Require(decor.Edge is >=0 and <=500&&decor.Period is >=50 and <=5000&&decor.Steps is >=2 and <=16&&
+            Require(decor.Edge>=0&&decor.Edge<=(tip==Tip.Rainbow?75000:tip==Tip.SoftOutline?30000:500)&&decor.Period is >=50 and <=5000&&decor.Steps is >=2 and <=16&&
                 decor.Density is >=0 and <=100&&decor.Weak is >=0 and <=100&&decor.Strong is >=0 and <=100,"decor_range");
             air=new(100,0,false,tip,Decor:decor);
         }else if(tip==Tip.SaiWater){
@@ -1004,6 +1067,7 @@ public sealed partial class RasterReplay
         if(mappedAlpha)Canvas.ResponseOpacity(1);
     }
 }
+
 
 
 

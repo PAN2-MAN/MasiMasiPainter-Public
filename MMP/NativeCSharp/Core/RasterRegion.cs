@@ -246,7 +246,7 @@ public sealed partial class Paper
         Region=mask;
     }
     public int RegionPaint(InkStyle style,bool erase=false,IReadOnlyList<InkPoint>? polygon=null,
-        InkPoint? from=null,InkPoint? to=null,uint? second=null,bool radial=false,bool reverse=false,InkStyle? border=null,ScreenTone? tone=null,uint? middle=null,float middleAt=.5f,bool hardCut=false)
+        InkPoint? from=null,InkPoint? to=null,uint? second=null,bool radial=false,bool reverse=false,InkStyle? border=null,ScreenTone? tone=null,uint? middle=null,float middleAt=.5f,bool hardCut=false,bool nonZero=false)
     {
         if(IsVector||IsFolder||Locked||!Visible||before!=null||style.Alpha==0||polygon is {Count:<3})return 0;
         var a=from.GetValueOrDefault();var b=to.GetValueOrDefault();
@@ -303,7 +303,7 @@ public sealed partial class Paper
             }
         }
         try{
-            if(polygon!=null)PaintRings(new(style,polygon,new[]{polygon.Count}),Row);
+            if(polygon!=null)PaintRings(new(style,polygon,new[]{polygon.Count}),Row,nonZero);
             else for(int y=0;y<Height;y++)Row(y,0,Width);
             if(polygon!=null&&border is InkStyle pen&&!erase){
                 rgb=pen.Color&0xffffff;opacity=pen.Alpha;

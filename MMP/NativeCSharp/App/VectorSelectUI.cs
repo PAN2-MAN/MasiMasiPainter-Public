@@ -12,16 +12,7 @@ public partial class Main
     private readonly HashSet<(int shape,int point)> selection=new();
     private List<VectorShape> clipboard=new();
     private readonly ColorPickerButton secondary=new(){Color=Colors.White,TooltipText="副色"};
-    private void AddSelectionControls(Node parent)
-    {
-        AddMeshControls(options["メッシュ"]);
-        Btn(parent,"選択をコピー",()=>{
-            if(!paper.IsVector){Result("rejected","vector_required");return;}
-            var copied=paper.CopyShapes(selection);
-            if(copied.Count==0){Result("unchanged","empty_selection");return;}
-            clipboard=copied;Result("clipboard","items_"+clipboard.Count);
-        });
-        Btn(parent,"貼り付け",()=>{
+    private void PasteVectorClipboard(){
             if(!paper.IsVector){Result("rejected","vector_required");return;}
             if(clipboard.Count==0){Result("unchanged","clipboard_empty");return;}
             if(!CanPaint()){Result("rejected",paper.Locked?"locked":"hidden");return;}
@@ -35,7 +26,17 @@ public partial class Main
             }else paper.PasteShapes(clipboard,20,20);
             Result(paper.Shapes.Count>before?"changed":"unchanged","vector_paste");
             UpdateThumbnail();QueueRedraw();
+            }
+    private void AddSelectionControls(Node parent)
+    {
+        AddMeshControls(options["メッシュ"]);
+        Btn(parent,"選択をコピー",()=>{
+            if(!paper.IsVector){Result("rejected","vector_required");return;}
+            var copied=paper.CopyShapes(selection);
+            if(copied.Count==0){Result("unchanged","empty_selection");return;}
+            clipboard=copied;Result("clipboard","items_"+clipboard.Count);
         });
+        Btn(parent,"貼り付け",PasteVectorClipboard);
         Btn(parent,"切り取り",()=>{
             if(!paper.IsVector){Result("rejected","vector_required");return;}
             if(!CanPaint()){Result("rejected",paper.Locked?"locked":"hidden");return;}
@@ -140,6 +141,7 @@ public partial class Main
         reverse.ButtonDown+=HoldReverse;
         reverse.ButtonUp+=()=>{holdGeneration++;};
         parent=options["選択"];
+        Btn(parent,"多角形を閉じる",()=>FinishVectorShapeSelection());
         Btn(parent,"自動選択",()=>SelectionMode(false));
         Btn(parent,"点・線選択",()=>SelectionMode(true));
         var contact=Put(parent,new SpinBox{MinValue=0,MaxValue=1000,Value=0,Step=1,TooltipText="線幅に加える接触距離 px"});
@@ -341,6 +343,15 @@ public partial class Main
         if(e is InputEventMouseButton b && b.ButtonIndex==MouseButton.Left)
         {
             var p=(b.Position-Origin)/CanvasScale;
+            if(vectorSelectionShape==3&&!pointSelection&&!movingSelection){
+                if(b.Pressed&&View.HasPoint(b.Position)){
+                    if(!selectDrag){outline.Clear();selectDrag=true;}
+                    outline.Add(new(p.X,p.Y,0,0));
+                    if(b.DoubleClick)FinishVectorShapeSelection();
+                    QueueRedraw();
+                }
+                return true;
+            }
             if(movingSelection)
             {
                 if(b.Pressed && View.HasPoint(b.Position)){selectDrag=true;moveStart=p;moveDelta=Vector2.Zero;}
@@ -355,8 +366,11 @@ public partial class Main
             else if(selectDrag)
             {
                 selectDrag=false;selection.Clear();
-                if(pointSelection && outline.Count>=3)
-                    foreach(var item in VectorSelection.PointsIn(paper.Shapes,outline))selection.Add(item);
+                if(outline.Count>=3 && (pointSelection||vectorSelectionShape!=3))
+                {
+                    foreach(var item in VectorSelection.PointsIn(paper.Shapes,outline))
+                        selection.Add(pointSelection?item:(item.shape,-1));
+                }
                 else
                 {
                     int i=VectorSelection.Pick(paper.Shapes,new NVector2(p.X,p.Y),6/CanvasScale);
@@ -383,9 +397,37 @@ public partial class Main
         {
             var p=(m.Position-Origin)/CanvasScale;
             if(movingSelection){moveDelta=p-moveStart;QueueRedraw();return true;}
-            outline.Add(new(p.X,p.Y,0,0));QueueRedraw();return true;
+            if(vectorSelectionShape==3&&!pointSelection)return true;
+            if(!pointSelection && vectorSelectionShape is 1 or 2 && outline.Count>0)
+                SetVectorSelectionBox(new(outline[0].X,outline[0].Y),p);
+            else outline.Add(new(p.X,p.Y,0,0));
+            QueueRedraw();return true;
         }
         return false;
+    }
+    private void SetVectorSelectionBox(Vector2 a,Vector2 b)
+    {
+        outline.Clear();
+        if(vectorSelectionShape==1){
+            foreach(var p in new[]{a,new Vector2(b.X,a.Y),b,new Vector2(a.X,b.Y)})
+                outline.Add(new(p.X,p.Y,0,0));
+        }else{
+            var center=(a+b)/2;var radius=(b-a)/2;
+            for(int i=0;i<48;i++){
+                float angle=i*Mathf.Tau/48;
+                outline.Add(new(center.X+radius.X*Mathf.Cos(angle),center.Y+radius.Y*Mathf.Sin(angle),0,0));
+            }
+        }
+    }
+    private void FinishVectorShapeSelection()
+    {
+        if(!paper.IsVector||!selecting||vectorSelectionShape!=3||outline.Count<3){
+            Result("rejected","polygon_incomplete");return;
+        }
+        selection.Clear();
+        foreach(var item in VectorSelection.PointsIn(paper.Shapes,outline))selection.Add((item.shape,-1));
+        selectDrag=false;outline.Clear();QueueRedraw();
+        diagnostics?.Write("selection",0,$"count={selection.Count}");
     }
     private void DrawSelection()
     {
@@ -405,6 +447,7 @@ public partial class Main
             DrawLine(new(outline[i-1].X,outline[i-1].Y),new(outline[i].X,outline[i].Y),Colors.DeepSkyBlue,1/CanvasScale);
     }
 }
+
 
 
 

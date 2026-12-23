@@ -11,7 +11,7 @@ public sealed partial class RasterReplay
     private string? regionDelta;
     private Paper.Clip? rasterClipboard;
     private void ReplayRegion(string kind,string detail,long key){
-        Require(identified&&op==0&&fillOp==0&&(kind is "folder_copy_v1" or "raster_paste_v1"||!Canvas.IsFolder&&!Canvas.IsVector),"region_target");
+        Require(identified&&op==0&&fillOp==0&&(kind is "folder_copy_v1" or "raster_paste_v1" or "image_import_v1"||!Canvas.IsFolder&&!Canvas.IsVector),"region_target");
         regionOp=key;
         var a=detail.Split(' ');
         int Number(int i,string prefix=""){
@@ -40,6 +40,22 @@ public sealed partial class RasterReplay
                 else selectionPoints.Add(new(px,py,1,1));
             }
             return;
+        }
+        if(kind=="image_import_v1"){
+            Require(a.Length==4&&key>0&&archive!=null&&layers.Count<100&&
+                Number(0,"target=")==Selected+(Canvas.IsFolder?0:1)&&a[1].StartsWith("layer=")&&
+                a[2].StartsWith("hash=")&&a[3].StartsWith("bytes=")&&Parent(Canvas)?.Locked!=true,"image_import_target");
+            string hash=a[2][5..];Require(ReplayBase.Valid(hash),"image_import_hash");
+            var entry=archive!.GetEntry(ReplayBase.Entry(hash));Require(entry!=null&&entry.Length==long.Parse(a[3][6..],CultureInfo.InvariantCulture),"image_import_size");
+            var imported=ReplayBase.Load(archive,hash);
+            var item=imported.layers[0];
+            Require(imported.layers.Count==1&&!item.IsVector&&!item.IsFolder&&item.GroupId.ToString("N")==a[1][6..]&&
+                item.Width==Canvas.Width&&item.Height==Canvas.Height&&!layers.Exists(l=>l.GroupId==item.GroupId),"image_import_layer");
+            item.FolderId=Canvas.IsFolder?Canvas.GroupId:Canvas.FolderId;item.Journal=Canvas.Journal;
+            LayerHistory.Change(layers,Canvas.Journal,()=>Selected,i=>{Selected=i;removed=null;},()=>{
+                Selected=Number(0,"target=");layers.Insert(Selected,item);
+            });
+            pendingLayerDelta=layerOperation=key;nextLayer=0;Pastes++;return;
         }
         if(kind=="raster_paste_v1"){
             Require(a.Length==5&&key>0&&rasterClipboard!=null&&layers.Count<100&&Number(0,"target=")==Selected+(Canvas.IsFolder?0:1)&&
@@ -121,3 +137,4 @@ public sealed partial class RasterReplay
         }finally{h.Changed-=Observe;}
     }
 }
+

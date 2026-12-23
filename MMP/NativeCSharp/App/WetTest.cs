@@ -48,7 +48,7 @@ public partial class Main
                     if(Math.Abs(uv.X*3-grid[i].X)>.0001||Math.Abs(uv.Y*2-grid[i].Y)>.0001)throw new Exception("preview UV");
                 }
             }
-            TestDecor();TestMaterials();TestPresets();GD.Print("R04 PASS");GetTree().Quit();
+            TestDirectionSquare();TestDirectionSquareInput();TestDecor();TestMaterials();TestPresets();GD.Print("R04 PASS");GetTree().Quit();
         }catch(Exception ex){GD.Print(ex);GetTree().Quit(1);}
     }
 }

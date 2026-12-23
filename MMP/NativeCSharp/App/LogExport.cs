@@ -11,12 +11,14 @@ public partial class Main
     private async void TestLogBundle(HBoxContainer row,ConfirmationDialog dialog,CheckBox include)
     {
         try{
+            GetWindow().Size=new(1152,648);Size=new(1152,648);LayoutStudio();
             testFolder=Path.Combine(Path.GetTempPath(),"S3V12R",Guid.NewGuid().ToString("N"));
             StartLog();
             diagnostics!.Begin("attempt","test");diagnostics.Highlight();
             var button=row.GetChild<Button>(-1);
             button.EmitSignal(Button.SignalName.Pressed);
             if(!dialog.Visible || include.ButtonPressed || !include.Disabled)throw new Exception("default");
+            await CheckDialogBounds(dialog);
             dialog.EmitSignal(AcceptDialog.SignalName.Confirmed);
             for(int i=0;i<600 && dialog.Visible;i++)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
             if(dialog.Visible)throw new Exception(status.Text);
@@ -32,8 +34,7 @@ public partial class Main
     {
         var dialog=new ConfirmationDialog{Title="検証データを書き出す",OkButtonText="ZIPを作成",CancelButtonText="閉じる",DialogHideOnOk=false};
         AddChild(dialog);
-        var box=new VBoxContainer{CustomMinimumSize=new(380,0)};
-        dialog.AddChild(box);
+        var box=DialogBody(dialog);
         var list=Put(box,new OptionButton{FitToLongestItem=false});
         var include=Put(box,new CheckBox{Text="最後に保存した作品も含める"});
         var bases=Put(box,new CheckBox{Text="再生用に過去の開始作品も含める"});
@@ -65,13 +66,7 @@ public partial class Main
             foreach(string name in names)
                 list.AddItem(name+(name==workName?"（現在）":diagnostics?.PreviousInterrupted is string prior && prior.Length>33 && prior[33..]==name?"（前回中断）":""));
             list.Select(0);RefreshChoice();
-            // Give wrapped text a usable width before measuring the dialog.
-            var viewport=GetViewport().GetVisibleRect().Size;
-            var scale=GetWindow().ContentScaleFactor;
-            var available=viewport/Math.Max(1,scale);
-            var size=new Vector2(Math.Min(440,available.X*.9f),Math.Min(260,available.Y*.85f));
-            box.CustomMinimumSize=new Vector2(Math.Max(1,size.X-48),0);
-            dialog.PopupCentered((Vector2I)size);
+            PopupSizedDialog(dialog,440,260);
             Result("waiting","export_choice");
         });
         if(Array.Exists(OS.GetCmdlineUserArgs(),a=>a=="--export-test"))

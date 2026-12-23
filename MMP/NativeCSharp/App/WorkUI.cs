@@ -19,13 +19,13 @@ public partial class Main
     private string workName="";
     private WorkLog? diagnostics;
     private bool savedWork,reportedFailure,reportedRecovery;
-    private void StartLog(string? name=null,Stream? opened=null,int version=4)
+    private void StartLog(string? name=null,Stream? opened=null,int version=4,string? newName=null)
     {
         SaveInputPreferences();EndLog();
         loggedMaterials.Clear();
         touchOps.Clear();mouseOps.Clear();tapOp=0;
         savedWork=name!=null;
-        workName=name??WorkNames.New(WorkFolder,LogFolder,DateTimeOffset.Now);
+        workName=name??newName??WorkNames.New(WorkFolder,LogFolder,DateTimeOffset.Now);
         reportedFailure=reportedRecovery=false;
         diagnostics=new WorkLog(Path.Combine(LogFolder,workName+".jsonl"),OS.GetName(),BuildId,Path.Combine(DataPath("診断"),"active.txt"));
         diagnostics.Beat();
@@ -35,7 +35,7 @@ public partial class Main
         if(!savedWork)diagnostics.Write("create",0,$"{paper.Width}x{paper.Height}");
         bool blank=!savedWork && layers.Count==1 && selected==0 && !paper.IsVector && !paper.IsFolder &&
             paper.Pixels.Count==0 && paper.Paths.Count==0 && journal.UndoCount==0 && !drawing;
-        if(opened!=null){
+        if(opened!=null){ if(backdrop!=""){diagnostics.Write("replay_base",0,"background_excluded");return;}
             if(layers.Exists(l=>l.Caption!=null)){diagnostics.Write("replay_base",0,"text_excluded");return;}
             if(version<4){diagnostics.Write("replay_base",0,"legacy_format");return;}
             try{
@@ -100,7 +100,7 @@ public partial class Main
     }
     private byte[] EncodePng()
     {
-        using var image=Image.CreateFromData(paper.Width,paper.Height,false,Image.Format.Rgba8,Paper.FlattenWhite(layers));
+        using var image=Image.CreateFromData(paper.Width,paper.Height,false,Image.Format.Rgba8,Paper.FlattenWhite(WithBackdrop(layers)));
         var bytes=image.SavePngToBuffer();
         if(bytes.Length==0)throw new IOException("PNG変換失敗");
         return bytes;
@@ -118,7 +118,7 @@ public partial class Main
         using(var output=new FileStream(temp,FileMode.CreateNew, System.IO.FileAccess.Write))
         {
             if(png)output.Write(EncodePng());
-            else Paper.SaveWork(output,layers,selected);
+            else Paper.SaveWork(output,layers,selected,backdrop);
         }
         if(!png && savedWork && File.Exists(path)){
             Directory.CreateDirectory(DataPath("バックアップ"));
@@ -163,13 +163,14 @@ public partial class Main
     {
         var timer=System.Diagnostics.Stopwatch.StartNew();
         using var input=File.OpenRead(path);
-        var work=Paper.LoadWork(input,out int version);
+        var work=Paper.LoadWork(input,out int version,out string bg);
+        var prepared=PrepareBackdrop(bg,work.layers[0]);
         string prior=diagnostics?.OperationKey??"";
         diagnostics?.Write("load_switch");
         EndLog();
         ClearLasso();ClearSelection();ResetTouches();journal.Clear();cache.Clear();removed=null;
         layers.Clear();layers.AddRange(work.layers);selected=work.selected;
-        zoom=1;offset=Vector2.Zero;RefreshLayers();
+        UseBackdrop(bg,prepared);zoom=1;offset=Vector2.Zero;RefreshLayers();
         StartLog(Path.GetDirectoryName(path)==WorkFolder?Path.GetFileNameWithoutExtension(path):null,input,version);
         using var trace=diagnostics?.Use(diagnostics.Begin("open","from="+prior));
         RecordLayers();RecordState("load");

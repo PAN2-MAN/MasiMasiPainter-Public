@@ -36,7 +36,7 @@ public partial class Main
             return op;
         }
         if(e is InputEventMouseMotion){
-            return mouseOps.TryGetValue(moving?MouseButton.Middle:MouseButton.Left,out var id)?id:0;
+            return mouseOps.TryGetValue(rightPicking?MouseButton.Right:moving?MouseButton.Middle:MouseButton.Left,out var id)?id:0;
         }
         if(e is InputEventKey {Pressed:true,Echo:false} k && GetViewport().GuiGetFocusOwner() is not LineEdit &&
             (k.Keycode is Key.Enter or Key.Escape or Key.Backspace || k.CtrlPressed && k.Keycode is Key.Z or Key.Y))

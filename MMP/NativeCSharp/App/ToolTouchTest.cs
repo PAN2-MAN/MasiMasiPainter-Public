@@ -19,11 +19,11 @@ public partial class Main
             void Touch(Vector2 p,bool down,bool cancel=false)=>_Input(new InputEventScreenTouch{Index=3,Position=p,Pressed=down,Canceled=cancel});
             void MoveTo(Vector2 p)=>_Input(new InputEventScreenDrag{Index=3,Position=p,Pressure=.6f});
             void TapAt(Vector2 p){Touch(p,true);Touch(p,false);Check(!waiting,"unexpected bucket");}
-            Press("＋ベクター");
+            Press("⌘追加");
             var layer=paper;Press("削除");Press("取り消し");Check(paper==layer,"undo deletion");
             foreach(int screenWidth in new[]{1024,1152,1366}){
                 Size=new(screenWidth,768);LayoutStudio();
-                foreach(var label in new[]{"入力","バケツ","ベジェ","メッシュ","選択"}){
+                foreach(var label in new[]{"設定","バケツ","ベジェ","メッシュ","選択"}){
                     Press(label);
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
                     await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
@@ -53,10 +53,12 @@ public partial class Main
             Check(!redrawMode && paper.Shapes[^1]!=original,"redraw");
             Press("歪みを開始");Touch(a,true);MoveTo(a+new Vector2(30,0));Touch(a,false,true);
             Check(!warpDrag && !drawing,"cancel warp");
-            guardUntil=0;Press("線消去");TapAt(a);
+            Press("設定");
+            Check(options["設定"].IsVisibleInTree()&&options["設定"].IsAncestorOf(tapFill)&&
+                options["設定"].IsAncestorOf(holdStrength)&&options["設定"].IsAncestorOf(fingerHold),"settings controls");
             RenderingServer.ForceDraw();EndLog();
             var content=File.ReadAllText(Path.Combine(LogFolder,workName+".jsonl"));
-            foreach(var key in new[]{"tool_options","tool_touch_cancel","line_erase_v1","redraw_apply_v1","color_pick_v1"})
+            foreach(var key in new[]{"tool_options","tool_touch_cancel","redraw_apply_v1","color_pick_v1"})
                 Check(content.Contains(key),key);
             GD.Print("tool touch PASS");GetTree().Quit();
         }catch(Exception ex){GD.Print(ex);GetTree().Quit(1);}

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 namespace MasiMasiPainter.Core;
-public enum LayerBlend { Normal, Multiply, Screen }
+public enum LayerBlend { Normal, Multiply, Screen, SoftLight }
 public sealed partial class Paper
 {
     public bool IsFolder {get;set;}
@@ -42,7 +42,10 @@ public sealed partial class Paper
         uint c=(uint)Math.Clamp((int)MathF.Round(outA*255),0,255)<<24;
         for(int shift=0;shift<24;shift+=8){
             float x=(below>>shift)&255,y=(above>>shift)&255;
-            float blend=mode switch{LayerBlend.Multiply=>x*y/255,LayerBlend.Screen=>255-(255-x)*(255-y)/255,_=>y};
+            float u=x/255f,v=y/255f;
+            float d=u<=.25f?((16*u-12)*u+4)*u:MathF.Sqrt(u);
+            float blend=mode switch{LayerBlend.Multiply=>x*y/255,LayerBlend.Screen=>255-(255-x)*(255-y)/255,
+                LayerBlend.SoftLight=>255*(v<=.5f?u-(1-2*v)*u*(1-u):u+(2*v-1)*(d-u)),_=>y};
             float value=(a*(1-b)*y+a*b*blend+(1-a)*b*x)/outA;
             c|=(uint)Math.Clamp((int)MathF.Round(value),0,255)<<shift;
         }

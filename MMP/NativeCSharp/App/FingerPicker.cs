@@ -23,12 +23,14 @@ public partial class Main
         diagnostics?.Write("finger_hold",now-down,reason);
         if(reason!="pick"){Result("ignored","finger_hold_"+reason);return;}
         pickerId=id;pickerOriginal=ink.Color;pickerMoves=0;
+        status.Text="長押し：色を取得";
         PreviewFingerColor(position);
     }
     private void PreviewFingerColor(Vector2 position){
         var p=(position-Origin)/CanvasScale;
         if(!View.HasPoint(position)||p.X<0||p.Y<0||p.X>=paper.Width||p.Y>=paper.Height)return;
-        uint c=Paper.SampleStack(layers,(int)p.X,(int)p.Y);
+        pickFeedbackPosition=position;pickFeedbackVisible=true;pickFeedbackSecondary=false;QueueRedraw();
+        uint c=Paper.SampleStack(WithBackdrop(layers),(int)p.X,(int)p.Y);
         pickerMoves++;
         if((c>>24)==0)return;
         var color=new Color((c&255)/255f,((c>>8)&255)/255f,((c>>16)&255)/255f,1);
@@ -38,6 +40,7 @@ public partial class Main
         if(pickerId<0)return;
         using var trace=diagnostics?.Use(pickerOperation);
         pickerId=-1;
+        pickFeedbackVisible=false;QueueRedraw();
         ink.Color=pickerOriginal;refreshWheel?.Invoke();
         diagnostics?.Write("finger_pick_end",0,$"samples={pickerMoves} outcome={cancel??"release"}");
         if(cancel!=null){Result("cancelled","finger_"+cancel);return;}

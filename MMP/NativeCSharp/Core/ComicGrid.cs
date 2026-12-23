@@ -2,6 +2,7 @@ using System;
 namespace MasiMasiPainter.Core;
 public sealed record ComicGrid(int Columns,int Rows,int Margin,int GapX,int GapY,int Stroke,bool White,uint Color,bool Strip=false)
 {
+    public uint OutsideColor {get;init;}=uint.MaxValue;
     public Paper? Create(int width,int height){
         if(Columns is <1 or >12||Rows is <1 or >12||Margin is <0 or >4500||GapX is <0 or >1000||
             GapY is <0 or >1000||Stroke is <0 or >100||Stroke==0&&!White)return null;
@@ -37,7 +38,7 @@ public sealed record ComicGrid(int Columns,int Rows,int Margin,int GapX,int GapY
                     int kind=Math.Min(xs[x],ys[y]);
                     if(kind==2||kind==0&&!White)continue;
                     if(tile==null){page.Pixels[key]=tile=new uint[Paper.Tile*Paper.Tile];page.Dirty.Add(key);}
-                    tile[y%Paper.Tile*Paper.Tile+x%Paper.Tile]=kind==0?0xffffffff:Color|0xff000000;
+                    tile[y%Paper.Tile*Paper.Tile+x%Paper.Tile]=kind==0?OutsideColor:Color|0xff000000;
                 }
             }
         }

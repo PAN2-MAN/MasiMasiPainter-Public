@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Linq;
+using MasiMasiPainter.Core;
 
 namespace MasiMasiPainter.App;
 
@@ -9,9 +10,29 @@ public partial class Main
     private async void TestBrushSettings()
     {
         try {
+            if(squareSpacing.Value!=50 || new BrushDetailProfile().RoundSpacing!=10 || rainbowEdge.Value!=20)
+                throw new Exception("brush spacing defaults");
+            if(bubbleFillRatio.Value!=80 || !BrushDetailProfile.CreateDefault(MasiMasiPainter.Core.Tip.Bubble).FixedColors ||
+                BrushDetailProfile.CreateDefault(MasiMasiPainter.Core.Tip.Round).FixedColors)
+                throw new Exception("bubble defaults");
+            var softDefaults=BrushDetailProfile.CreateDefault(Tip.SoftOutline);
+            if(BrushDetailProfile.CreateDefault(Tip.Airbrush).AdjustDensity||
+                !BrushDetailProfile.CreateDefault(Tip.GrainAir).AdjustDensity)
+                throw new Exception("airbrush density defaults");
+            if(softWidth.Value!=50||!softDefaults.FixedColors||softDefaults.FixedMain!=0xffffffffu||
+                softDefaults.FixedSub!=0xfffa80ffu||SoftEdgePixels(20,20)!=4||SoftEdgePixels(40,20)!=8)
+                throw new Exception("soft outline percent");
             testFolder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"brush-settings",Guid.NewGuid().ToString("N"));
             TestDetailPixels();
             SetAnchorsPreset(LayoutPreset.TopLeft);Size=new(1152,648);LayoutStudio();
+            var oldTip=tip;var oldPreset=activePreset;var oldSoftSub=secondary.Color;var oldSoftMain=ink.Color;
+            tip=Tip.SoftOutline;activePreset="ぼかしフチペン";
+            var softProfile=DetailProfile;bool oldFixed=softProfile.FixedColors,oldSwap=softProfile.SwapColors;
+            secondary.Color=Colors.Blue;ink.Color=Colors.Red;softProfile.FixedColors=false;softProfile.SwapColors=false;
+            if(DetailSubColor()!=Colors.Blue.ToAbgr32()||DetailMainColor()!=Colors.Red.ToAbgr32())
+                throw new Exception("soft outline palette colors");
+            softProfile.FixedColors=oldFixed;softProfile.SwapColors=oldSwap;
+            tip=oldTip;activePreset=oldPreset;secondary.Color=oldSoftSub;ink.Color=oldSoftMain;
             System.IO.Directory.CreateDirectory(testFolder);
             using(var png=Image.CreateEmpty(2,2,false,Image.Format.Rgba8)){
                 png.Fill(Colors.Black);

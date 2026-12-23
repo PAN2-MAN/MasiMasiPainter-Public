@@ -7,6 +7,25 @@ namespace MasiMasiPainter.App;
 public partial class Main
 {
     private readonly FontFile lettering=new();
+    private List<(int id,Vector2 offset,float advance,int count)> VerticalRun(string row,int size){
+        var run=new List<(int,Vector2,float,int)>();
+        if(row.Length==0)return run;
+        var server=TextServerManager.GetPrimaryInterface();
+        var buffer=server.CreateShapedText(TextServer.Direction.Ltr,TextServer.Orientation.Vertical);
+        try{
+            var fonts=lettering.GetRids();
+            if(!server.ShapedTextAddString(buffer,row,fonts,size,null,"ja")||!server.ShapedTextShape(buffer))
+                throw new InvalidOperationException("vertical_shape");
+            var shaped=server.ShapedTextGetGlyphs(buffer);
+            foreach(var g in shaped){
+                if(!g["font_rid"].AsRid().IsValid||g["index"].AsInt32()==0)
+                    throw new InvalidOperationException("unsupported_character");
+                for(int i=0;i<g["repeat"].AsInt32();i++)
+                    run.Add((g["index"].AsInt32(),g["offset"].AsVector2(),g["advance"].AsSingle(),g["count"].AsInt32()));
+            }
+        }finally{server.FreeRid(buffer);}
+        return run;
+    }
     private Paper RenderCaption(TextSpec spec,int w,int h){
         try{return PaintGlyphs(spec,w,h);}finally{lettering.ClearSizeCache(0);}
     }
@@ -16,27 +35,46 @@ public partial class Main
         var glyphs=new List<(int id,int x,int y)>();
         var rules=new List<(int x,int y,int length)>();
         int line=0;
+        int baseline=(int)Math.Round(lettering.GetAscent(size));
         foreach(string row in spec.Content.Replace("\r","").Split('\n')){
+            if(spec.Vertical){
+                var column=VerticalRun(row,size);
+                float height=0;
+                for(int i=0;i<column.Count;i++){
+                    if(i>0&&column[i].count>0)height+=spec.Spacing;
+                    height+=column[i].advance;
+                }
+                int left=-line++*step;
+                float cursor=-height*spec.Align/2;
+                rules.Add((left,(int)Math.Round(cursor),(int)Math.Round(height)));
+                for(int i=0;i<column.Count;i++){
+                    var g=column[i];
+                    if(i>0&&g.count>0)cursor+=spec.Spacing;
+                    // TextServer positions vertical glyphs relative to the column centre.
+                    glyphs.Add((g.id,left+(int)Math.Round(size*.5+g.offset.X),
+                        (int)Math.Round(cursor+g.offset.Y)-baseline));
+                    cursor+=g.advance;
+                }
+                continue;
+            }
             var run=new List<(int id,int advance)>();
             int length=0;
             foreach(var ch in row.EnumerateRunes()){
                 int id=(int)lettering.GetGlyphIndex(size,ch.Value,0);
                 if(id==0&&!Rune.IsWhiteSpace(ch))throw new InvalidOperationException("unsupported_character");
-                int advance=size;
-                if(!spec.Vertical){
+                int advance;
                     if(id==0)advance=size/2;
                     else{
                         lettering.RenderGlyph(0,new(size,0),id);
                         advance=(int)Math.Round(lettering.GetGlyphAdvance(0,size,id).X);
                     }
-                }
                 run.Add((id,advance));length+=advance+spec.Spacing;
             }
             if(run.Count!=0)length-=spec.Spacing;
             int pos=-length*spec.Align/2;
-            rules.Add(spec.Vertical?(-line*step,pos,length):(pos,line*step,length));
+            rules.Add((pos,line*step,length));
             foreach(var (id,advance) in run){
-                int x=spec.Vertical?-line*step:pos,y=spec.Vertical?pos:line*step;
+                int x=pos,y=line*step;
                 if(id!=0)glyphs.Add((id,x,y));
                 pos+=advance+spec.Spacing;
             }
@@ -47,7 +85,6 @@ public partial class Main
             (int u,int v)=spec.Angle switch{1=>(-y-1,x),2=>(-x-1,-y-1),3=>(y,-x-1),_=>(x,y)};
             result.TextPixel(spec.X+u,spec.Y+v,color,a);
         }
-        int baseline=(int)Math.Round(lettering.GetAscent(size));
         void Paint(int border,uint color){
             var scale=new Vector2I(size,border);
             var pages=new Dictionary<int,(byte[] pixels,int stride)>();

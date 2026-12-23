@@ -15,4 +15,5 @@ plutil -replace NSPhotoLibraryAddUsageDescription -string '描いた作品を写
 plutil -lint "$plist"
 xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 -fobjc-arc -fblocks -c "$(dirname "$0")/MMPPhotos.m" -o "$obj"
 } >&2
-printf '%s\n' "OTHER_LDFLAGS=\$(inherited) \"$obj\" -framework Photos -Wl,-u,_MMPExportPNG -Wl,-u,_MMPPhotoState -Wl,-u,_MMPInstallRoll -Wl,-u,_MMPReadRoll -Wl,-export_dynamic"
+printf '%s\n' "OTHER_LDFLAGS=\$(inherited) \"$obj\" -framework Photos -framework PhotosUI -framework UniformTypeIdentifiers -framework UIKit -Wl,-u,_MMPPickImageSource -Wl,-u,_MMPPickPhoto -Wl,-u,_MMPPhotoPickState -Wl,-u,_MMPPhotoPickCopy -Wl,-u,_MMPExportPNG -Wl,-u,_MMPPhotoState -Wl,-u,_MMPInstallRoll -Wl,-u,_MMPReadRoll -Wl,-export_dynamic"
+

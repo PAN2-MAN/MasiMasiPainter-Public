@@ -71,9 +71,9 @@ public partial class Main
     {
         var compositionRow=Put(parent,new HBoxContainer());
         blend=Put(compositionRow,new OptionButton{SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,ClipText=true});
-        clippingButton=Put(compositionRow,new Button{Text="クリップ",ToggleMode=true,TooltipText="同じ階層の下地にクリッピング"});
-        alphaLockButton=Put(compositionRow,new Button{Text="αロック",ToggleMode=true,TooltipText="描画済みの透明度を保持"});
-        foreach(string mode in new[]{"通常","乗算","スクリーン"})blend.AddItem(mode);
+        clippingButton=Put(compositionRow,new Button{Icon=LayerSymbol("<path d='M9 7l-4 4a2.5 2.5 0 0 0 4 4l6-6a4 4 0 0 0-6-6L3 9'/>"),ToggleMode=true,TooltipText="同じ階層の下地にクリッピング"});
+        alphaLockButton=Put(compositionRow,new Button{Icon=LayerSymbol("<rect x='4' y='9' width='12' height='9' rx='2'/><path d='M7 9V6a3 3 0 0 1 6 0v3M10 12v3'/>"),ToggleMode=true,TooltipText="描画済みの透明度を保持"});
+        foreach(string mode in new[]{"通常","乗算","スクリーン","ソフトライト"})blend.AddItem(mode);
         clippingButton.Pressed+=()=>LayerSetting("clip",()=>Structure("clip",paper.Clipping?0:1,Guid.Empty));
         alphaLockButton.Pressed+=()=>LayerSetting("alpha_lock",()=>Structure("alpha_lock",paper.AlphaLock?0:1,Guid.Empty));
         blend.ItemSelected+=i=>LayerSetting("blend="+i,()=>{if(!paper.IsFolder && (int)paper.BlendMode!=i)Structure("blend",(int)i,Guid.Empty);});
@@ -83,18 +83,27 @@ public partial class Main
         layerAlpha=Put(opacityRow,new HSlider{MinValue=0,MaxValue=100,Step=1,SizeFlagsHorizontal=Control.SizeFlags.ExpandFill,SizeFlagsVertical=Control.SizeFlags.ShrinkCenter});
         layerAlpha.ValueChanged+=v=>{layerPercent.Text=$"{v:0}%";if(!syncing)ChangeLayerProperty("layer_alpha="+v,()=>paper.LayerOpacity=(float)v/100);};
         var addRow=Put(parent,new HBoxContainer());
-        var normal=Btn(addRow,"＋通常",()=>LayerChange(()=>{int from=selected;var next=new Paper(false,paper.Width,paper.Height);layers.Insert(++selected,next);TraceReplayLayer("add",from);}));
+        var normal=Put(addRow,new Button{Text="＋追加"});
+        SetupNormalLayerMenu(normal,()=>{
+            LayerChange(()=>{int from=selected;var next=new Paper(false,paper.Width,paper.Height);layers.Insert(++selected,next);TraceReplayLayer("add",from);});
+        });
         normal.TooltipText="通常レイヤーを追加";
         var animation=Put(addRow,new Button{Text="2Dアニメ",Disabled=true,TooltipText="2Dアニメレイヤー追加（未実装）"});
-        var vector=Btn(addRow,"＋ベクター",()=>LayerChange(()=>{int from=selected;AddVector();TraceReplayLayer("add",from);}));
+        var vector=Btn(addRow,"⌘追加",()=>LayerChange(()=>{int from=selected;AddVector();TraceReplayLayer("add",from);}));
         vector.TooltipText="ベクターレイヤーを追加";
         foreach(var button in new[]{normal,animation,vector}){button.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;button.ClipText=true;}
         Btn(parent,"＋調整レイヤー",AddStackAdjustment);
         Btn(parent,"合成",MergeCurrent).TooltipText="下の層と結合";
     }
+    private static Texture2D LayerSymbol(string paths)
+    {
+        var image=new Image();
+        image.LoadSvgFromString($"<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' fill='none' stroke='#64748b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>{paths}</svg>");
+        return ImageTexture.CreateFromImage(image);
+    }
     private void AddLayerControls(Node parent)
     {
-        var workPanel=options["作品"];
+        var workPanel=Put(options["設定"],new VBoxContainer());
         Put(workPanel,new Label{Text="作品全体の変形"});
         Btn(workPanel,"右に90度",()=>TransformWork(CanvasTransform.Clockwise));
         Btn(workPanel,"左に90度",()=>TransformWork(CanvasTransform.Counterclockwise));
@@ -177,7 +186,7 @@ public partial class Main
         layerRows.Clear();
         for(int i=layers.Count-1;i>=0;i--){
             var item=layers[i];
-            var prefix=item.FolderId.HasValue?"↳ ":"";
+            var prefix=(item.FolderId.HasValue?"↳ ":"")+(item.Clipping?"↳ ":"")+(item.IsVector?"⌘ ":"");
             int row=layerRows.AddItem(prefix+selector.GetItemText(i),item.IsFolder?null:icons.GetValue(item,MakeIcon));
             layerRows.SetItemTooltip(row,selector.GetItemText(i));
         }
@@ -231,3 +240,4 @@ public partial class Main
         return ImageTexture.CreateFromImage(image);
     }
 }
+

@@ -35,7 +35,7 @@ public partial class Main
             if(!File.Exists(file))return;
             using var input=new BinaryReader(File.OpenRead(file));
             int magic=input.ReadInt32();
-            if(magic!=0x31504d4d&&magic!=0x32504d4d&&magic!=0x33504d4d&&magic!=0x34504d4d)throw new InvalidDataException();
+            if(magic!=0x31504d4d&&magic!=0x32504d4d&&magic!=0x33504d4d&&magic!=0x34504d4d&&magic!=0x35504d4d&&magic!=0x36504d4d)throw new InvalidDataException();
             var restored=new Dictionary<string,(double size,double opacity,bool pressure)>();
             int count=input.ReadInt32();
             if(count<0||count>brushKeys.Count)throw new InvalidDataException();
@@ -45,12 +45,19 @@ public partial class Main
                 foreach(var pair in brushKeys)
                     if(pair.Value==key)restored.Add(pair.Key,(size,opacity,flag!=0));
             }
-            Action? apply=magic!=0x31504d4d?ReadDetails(input):null;
+            double softSize=restored.TryGetValue("ぼかしフチペン",out var soft)?soft.size:12;
+            Action? apply=magic!=0x31504d4d?ReadDetails(input,magic<0x36504d4d?softSize:null):null;
             Action? sets=magic>=0x33504d4d?ReadSets(input):null;
-            int fill=magic==0x34504d4d?input.ReadInt32():100;
+            int fill=magic>=0x34504d4d?input.ReadInt32():80;
             if(fill<0||fill>100)throw new InvalidDataException();
             if(restored.Count!=count||input.BaseStream.Position!=input.BaseStream.Length)throw new InvalidDataException();
-            apply?.Invoke();sets?.Invoke();bubbleFillRatio.Value=fill;brushValues.Clear();
+            apply?.Invoke();
+            if(magic<0x35504d4d&&apply!=null){
+                double referenceSize=12;
+                foreach(var pair in restored)if(brushKeys[pair.Key]==(int)Tip.Rainbow){referenceSize=pair.Value.size;break;}
+                rainbowEdge.Value=rainbowEdge.Value==0?20:Math.Clamp(rainbowEdge.Value*100/referenceSize,0,500);
+            }
+            sets?.Invoke();bubbleFillRatio.Value=fill;brushValues.Clear();
             foreach(var pair in restored)brushValues.Add(pair.Key,pair.Value);
             if(restored.TryGetValue(activePreset,out var value)){
                 spin.Value=value.size;alpha.Value=value.opacity;pressure.ButtonPressed=value.pressure;
@@ -70,7 +77,7 @@ public partial class Main
             Directory.CreateDirectory(DataPath("設定"));
             var path=BrushFile;
             using(var output=new BinaryWriter(File.Create(path+".tmp"))){
-                output.Write(0x34504d4d);output.Write(brushValues.Count);
+                output.Write(0x36504d4d);output.Write(brushValues.Count);
                 foreach(var pair in brushValues){
                     output.Write(brushKeys[pair.Key]);output.Write(pair.Value.size);
                     output.Write(pair.Value.opacity);output.Write(pair.Value.pressure);

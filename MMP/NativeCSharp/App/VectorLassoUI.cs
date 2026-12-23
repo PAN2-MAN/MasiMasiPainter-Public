@@ -21,7 +21,7 @@ public partial class Main
     private void AddLassoControls(Node parent)
     {
         Btn(parent,"投げ縄塗り",StartLasso);
-        lassoBorder=Put(parent,new CheckBox{Text="輪郭線を描く",ButtonPressed=true});
+        lassoBorder=Put(parent,new CheckBox{Text="輪郭線を描く",ButtonPressed=false});
         lassoSub=Put(parent,new CheckBox{Text="塗りにサブ色を使用"});
         var sub=Put(parent,new ColorPickerButton{Color=Colors.White,EditAlpha=false,CustomMinimumSize=new Vector2(60,30)});
         lassoSubColor=sub;

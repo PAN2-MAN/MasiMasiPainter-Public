@@ -10,7 +10,7 @@ public partial class Main : Control
     private int selected;
     private Paper paper=>layers[selected];
     private readonly OptionButton selector=new();
-    private readonly CheckBox all=new(){Text="全層参照",ButtonPressed=true};
+    private readonly CheckBox all=new(){Text="全層参照",ButtonPressed=false};
     private readonly Label status=new();
     private bool bucket;
     private readonly CheckBox vector=new(){Text="ベクター（直線分割）"};
@@ -21,9 +21,11 @@ public partial class Main : Control
     private int removedIndex;
     private void RefreshLayers()
     {
+        if(IsComicDrawingLayer(paper))lastComicDrawingLayer=paper;
         compositeView=null;
         foreach(var l in layers){l.Journal=journal;if(!cache.ContainsKey(l))l.Dirty.UnionWith(l.Pixels.Keys);}
-        foreach(var l in new List<Paper>(cache.Keys))if(!layers.Contains(l))cache.Remove(l);
+        foreach(var l in new List<Paper>(cache.Keys))if(l!=bottomPaper&&!layers.Contains(l))cache.Remove(l);
+        if(bottomPaper!=null&&(bottomPaper.Width!=paper.Width||bottomPaper.Height!=paper.Height))UseBackdrop(backdrop,PrepareBackdrop(backdrop,paper));
         ClearSelection();ClearLasso();selector.Clear();
         for(int i=0;i<layers.Count;i++)selector.AddItem(string.IsNullOrWhiteSpace(layers[i].Name)?(layers[i].IsVector?"ベクター ":"レイヤー ")+(i+1):layers[i].Name);
         all.Disabled=vector.Disabled=paper.IsVector;
@@ -34,7 +36,9 @@ public partial class Main : Control
         status.Text=$"{paper.Width} × {paper.Height}     "+selector.GetItemText(selected);
         RefreshLayerControls();SyncFrame();RecordLayers();
         SyncBrushChoices?.Invoke();
-        if(!paper.IsVector&&!paper.IsFolder&&shownOptions is "通常選択" or "グラデ" or "投げ縄塗り"){
+        if(shownOptions=="テキスト"){
+            regionTool="テキスト";lassoPaint=true;bucket=pickingColor=false;
+        }else if(!paper.IsVector&&!paper.IsFolder&&shownOptions is "通常選択" or "グラデ" or "投げ縄塗り"){
             regionTool=shownOptions=="投げ縄塗り"?"paint":shownOptions;
             lassoPaint=true;bucket=pickingColor=false;
         }
@@ -62,6 +66,7 @@ public partial class Main : Control
                 angle.Visible=markerPressure.Visible=value==Tip.Marker;pressure.Visible=value!=Tip.Marker;
                 spin.Value=beforeEraser.size;alpha.Value=beforeEraser.opacity;pressure.ButtonPressed=beforeEraser.pressure;
             }else currentTip=value;
+            SyncVectorEraserControls();
         }
     }
     private StampPath? stamps;
@@ -78,12 +83,13 @@ public partial class Main : Control
     private bool pending;
     private float EffectiveWidth=>width*DetailProfile.Multiplier;
     private float Radius(float force){
+        if(tip==Tip.Eraser)return Math.Max(.5f,width*.5f*(pressure.ButtonPressed?Math.Clamp(InputPressure.Normalize(force)*100/nonBrushMax,0,1):1));
         if(!DetailProfile.AdjustWidth)return Math.Max(.5f,EffectiveWidth*.5f);
         float minimum=tip==Tip.Round?DetailProfile.MinimumWidth/100:
             tip is Tip.Airbrush or Tip.GrainAir or Tip.CopicMarker or Tip.CopicBrush?(float)airMinimum.Value/100:
             DetailProfile.MinimumWidth/100;
         float factor=tip!=Tip.Marker && pressure.ButtonPressed
-            ?minimum+(1-minimum)*Math.Clamp(InputPressure.Normalize(force)*100/DetailProfile.WidthPressureMax,0,1):1;
+            ?minimum+(1-minimum)*Math.Clamp(InputPressure.Normalize(force)*100/(tip==Tip.Eraser?nonBrushMax:DetailProfile.WidthPressureMax),0,1):1;
         return Math.Max(.5f,EffectiveWidth*.5f*factor);
     }
     private void Finish([System.Runtime.CompilerServices.CallerMemberName] string reason="")
@@ -96,6 +102,7 @@ public partial class Main : Control
         EndVectorErase();
         if(holdActive)FinishCorrection();
         if(rollStroke)diagnostics?.Write("marker_roll_result",0,$"matched {rollHits} missed {rollMisses}");
+        if(straightActive)FinishStraightPen();
         if(pending) Stroke(last,lastRadius);
         rollStroke=false;
         pending=false;
@@ -115,6 +122,9 @@ public partial class Main : Control
             else Result("unchanged",tip==Tip.Eraser?"eraser_no_delta":alpha.Value<=0?"zero_opacity":"no_edit_delta");
         }
         strokeOp=0;
+        // Decorative fills and other finishing work can change pixels after
+        // the last motion frame has already been rendered.
+        if(trace)QueueRedraw();
         if(trace)diagnostics?.Write("finish",System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds,$"layer={selected} undo={journal.UndoCount}");
     }
     private void History(bool forward)
@@ -135,11 +145,15 @@ public partial class Main : Control
     {
         if(what==NotificationApplicationPaused){EndFingerPicker(default,"pause");SaveInputPreferences();SaveBrushPreferences();FlushMetrics(System.Diagnostics.Stopwatch.GetTimestamp());suspended=true;diagnostics?.Beat(true);diagnostics?.Write("paused");}
         if(what==NotificationApplicationResumed){suspended=false;diagnostics?.Beat();frameWindow.Reset(System.Diagnostics.Stopwatch.GetTimestamp());diagnostics?.Write("resumed");}
-        if(what==NotificationWMWindowFocusOut) {AbortGesture();Finish(); moving=false; ResetTouches();}
+        if(what==NotificationWMWindowFocusOut) {rightPicking=false;rightPickPoint=null;pickFeedbackVisible=false;AbortGesture();Finish(); moving=false; ResetTouches();}
     }
     public override void _Input(InputEvent e)
     {
         if(homeVisible)return;
+        if(e is InputEventKey {Pressed:true,Echo:false,CtrlPressed:true,Keycode:Key.V} &&
+            OS.GetName()=="Windows" && GetViewport().GuiGetFocusOwner() is not (LineEdit or TextEdit)){
+            GetViewport().SetInputAsHandled();PasteExternalImage();return;
+        }
         ReadRollInput(e);
         if(e is InputEventScreenDrag sd)brushTilt=sd.Tilt;
         else if(e is InputEventMouseMotion mm)brushTilt=mm.Tilt;
@@ -172,6 +186,7 @@ public partial class Main : Control
     {
         if(SmoothPointer(e))return;
         if(BezierPointer(e))return;
+        if(RightPickPointer(e))return;
         if(RedrawPointer(e))return;
         if(WarpPointer(e))return;
         if(LineErasePointer(e))return;
@@ -238,7 +253,7 @@ public partial class Main : Control
                     int n;
                     try{n=paper.IsVector
                         ?fillTrace!.Apply(paper)
-                        :paper.FillConnected((int)p.X,(int)p.Y,fillColor,fillAlpha,all.ButtonPressed?Paper.RenderStack(layers):null,gaps[gap.Selected],vector.ButtonPressed);
+                        :paper.FillConnected((int)p.X,(int)p.Y,fillColor,fillAlpha,all.ButtonPressed?Paper.RenderStack(WithBackdrop(layers)):null,gaps[gap.Selected],vector.ButtonPressed);
                     }catch(InvalidOperationException ex){diagnostics?.Error("bucket",ex);Result("failed","bucket_exception");status.Text=ex.Message;return;}
                     var elapsed=System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                     if(fillTrace!=null)EndVectorFill(fillTrace);
@@ -294,6 +309,11 @@ public partial class Main : Control
                 paper.Begin(rgba,opacity);
                 if(tip!=Tip.Eraser)paper.Paths.Add(new(){new(p.X,p.Y)});
                 pending=true;
+                if(strokeTip==Tip.DirectionSquare){
+                    straightActive=true;straightStart=straightEnd=p;
+                    straightColor=rgba;straightOpacity=opacity;
+                    straightRadius=lastRadius;straightForce=1;
+                }
                 stamps=strokeTip is Tip.Square or Tip.FixedSquare or Tip.Marker or Tip.MarkerPressure ? new StampPath(paper,strokeTip,EffectiveWidth,radians,1u,(float)squareSpacing.Value,squareAlpha.ButtonPressed):null;
                 roundPen=strokeTip==Tip.MediRound?new RoundPenPath(paper,EffectiveWidth,penSettings):null;
                 airPath=strokeTip is Tip.Pencil or Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Stepped or Tip.Airbrush or Tip.GrainAir or Tip.CopicBrush or Tip.CopicMarker or Tip.Outline or Tip.Water or Tip.SaiWater?new AirbrushPath(paper,EffectiveWidth,CurrentMedium(strokeTip)):null;
@@ -308,20 +328,29 @@ public partial class Main : Control
         if(e is InputEventMouseMotion m)
         {
             if(moving){offset+=m.Relative;QueueRedraw();}
-            if(drawing) Stroke(SnapGuide((m.Position-Origin)/CanvasScale),Radius(m.Pressure),m.Pressure);
+            if(drawing)
+            {
+                // Pressed desktop mouse motion reports 1. Zero is a valid pen
+                // sample even before tilt or intermediate pressure is available.
+                float force=InputPressure.NormalizeStylus(m.Pressure);
+                Stroke(SnapGuide((m.Position-Origin)/CanvasScale),Radius(force),force);
+            }
         }
     }
     private void TestStroke()
     {
         SetAnchorsPreset(LayoutPreset.TopLeft); Position=Vector2.Zero;Size=new Vector2(1152,648); LayoutStudio(); bool controls=width==12; slider.Value=slider.MaxValue; controls &= width==5000 && spin.Value==5000; spin.Value=1000; controls &= slider.Value==1000; var point=Origin+Vector2.One*2500*CanvasScale;
+        // The 1000 px bound assumes a single nib at 1x, independent of user presets.
+        tip=Tip.Round;DetailProfile.Multiplier=1;roundLines.Value=0;roundOoze.Value=0;
         _Input(new InputEventMouseButton {ButtonIndex=MouseButton.Left,Position=point,Pressed=true});
-        _Input(new InputEventMouseMotion {Position=point+new Vector2(40,0)});
+        _Input(new InputEventMouseMotion {Position=point+new Vector2(40,0),Pressure=1});
         _Input(new InputEventMouseButton {ButtonIndex=MouseButton.Left,Position=point,Pressed=false});
         uint Center()=>paper.At(2500,2500);
         int min=2500,max=2500;
         for(int y=1999;y<=3001;y++)if(paper.At(2500,y)!=0){min=Math.Min(min,y);max=Math.Max(max,y);}
         // The round pen's pressure response changes the initial stamp size.
         bool ok=controls && Center()==0xff000000 && width==1000 && min<2500 && max>2500 && min>=2000 && max<=3000;
+        GD.Print($"stroke controls={controls} width={width} center={Center():X8} bounds={min}-{max} view={View} point={point}");
         History(false);
         ok &= Center()==0;
         History(true);
@@ -336,6 +365,10 @@ public partial class Main : Control
     private bool vectorMappedAlpha;
     private void Stroke(Vector2 p,float r,float force=0,bool hold=false)
     {
+        if(straightActive){
+            PreviewStraightPen(p,r,force);
+            return;
+        }
         var delta=p-last;
         var now=Time.GetTicksUsec();
         ulong elapsed=now-sampleTime;
@@ -347,7 +380,7 @@ public partial class Main : Control
         float startForce=previousForce;
         int steps=1;
         Vector2 bend=Vector2.Zero;
-        if(!pending&&!repainting&&!warpDrag&&!lassoDragging&&!erasingVector&&corrected==null
+        if(tip!=Tip.DirectionSquare&&!pending&&!repainting&&!warpDrag&&!lassoDragging&&!erasingVector&&corrected==null
             &&delta.Length()*CanvasScale>4&&previousMotion.Dot(delta)>0){
             bend=previousMotion.Normalized()*delta.Length()-delta;
             steps=Math.Clamp((int)MathF.Ceiling(bend.Length()*CanvasScale/3),1,8);
@@ -438,7 +471,7 @@ public partial class Main : Control
     {
         DrawSetTransform(Origin,0,Vector2.One*CanvasScale);
         DrawRect(new Rect2(0,0,paper.Width,paper.Height),Colors.White);
-        var visible=DisplayLayers();
+        var visible=WithBackdrop(DisplayLayers());
         if(visible.Exists(l=>l.StackFilter!=null)) { compositeView=null; DrawLayer(Paper.Flatten(visible)); }
         else if(visible.Exists(l=>l.Clipping||l.BlendMode!=LayerBlend.Normal))DrawLayer(CompositeView(visible));
         else {compositeView=null;foreach(var l in visible)DrawLayer(l);}
@@ -446,6 +479,7 @@ public partial class Main : Control
         if(warpDrag)DrawArc(warpEnd,moveRadius,0,Mathf.Tau,64,Colors.DeepSkyBlue,1/CanvasScale);
         DrawLasso();DrawVectorErase();
         DrawSetTransform(Vector2.Zero);
+        DrawPickFeedback();
         ObserveDraw();
         ShowHistory();scaleLabel.Text=CanvasScale.ToString("P1");
     }
@@ -590,6 +624,9 @@ public partial class Main : Control
         return new Rect2I(min,max-min);
     }
 }
+
+
+
 
 
 

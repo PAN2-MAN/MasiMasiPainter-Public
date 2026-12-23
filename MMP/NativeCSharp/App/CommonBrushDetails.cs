@@ -8,7 +8,7 @@ public partial class Main
     private Vector2 brushTilt;
     private float strokeRandomOpacity=1;
     private bool TwoColor=>tip is Tip.Rainbow or Tip.Bubble or Tip.SoftOutline or Tip.Outline;
-    private uint CurrentSubColor()=>tip==Tip.Outline?edgeInk.Color.ToAbgr32():
+    private uint CurrentSubColor()=>tip==Tip.SoftOutline?secondary.Color.ToAbgr32():tip==Tip.Outline?edgeInk.Color.ToAbgr32():
         decorSub.TryGetValue(tip,out var color)?color.Color.ToAbgr32():secondary.Color.ToAbgr32();
     private uint DetailMainColor()=>!TwoColor?ink.Color.ToAbgr32():DetailProfile.SwapColors?
         (DetailProfile.FixedColors?DetailProfile.FixedSub:CurrentSubColor()):

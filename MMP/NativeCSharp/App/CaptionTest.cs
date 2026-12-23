@@ -11,6 +11,10 @@ public partial class Main
             testFolder=Path.Combine(Path.GetTempPath(),"R11",Guid.NewGuid().ToString("N"));
             layers.Clear();layers.Add(new Paper(false,640,480));selected=0;journal.Clear();RefreshLayers();StartLog();
             BeginCaption(true);CommitCaption();Check(layers.Count==1,"empty");
+            const string forms="ー「、。ゃ…";
+            var formsRun=VerticalRun(forms,48);
+            for(int i=0;i<forms.Length;i++)
+                Check(formsRun[i].id!=lettering.GetGlyphIndex(48,forms[i],0),"vertical form "+forms[i]);
             const string sample="東京の空\n試験AB";
             captionInput.Text=sample;typeSize.Value=48;PaintCaption(true);
             Check(textPreview!=null&&DisplayLayers().Count==2&&layers.Count==1,"preview");
@@ -69,6 +73,27 @@ public partial class Main
             captionInput.Text="再編集";CommitCaption();
             Check(layers.Count==2&&paper.Caption?.Content=="再編集","edit saved");
             History(false);Check(paper.Caption?.Content==sample,"undo saved edit");
+            Size=new(1152,648);LayoutStudio();ArmCaption();
+            var hitBounds=paper.ContentBounds()!.Value;
+            Check(CaptionHit(paper,new Vector2I(hitBounds.x-10,hitBounds.y))&&
+                !CaptionHit(paper,new Vector2I(hitBounds.x-11,hitBounds.y)),"caption hit padding");
+            var world=new Vector2I(hitBounds.x+hitBounds.width/2,hitBounds.y+hitBounds.height/2);
+            var screen=Origin+(Vector2)world*CanvasScale;
+            var original=paper.Caption!;
+            CaptionPointer(new InputEventMouseButton{ButtonIndex=MouseButton.Left,Pressed=true,Position=screen});
+            CaptionPointer(new InputEventMouseMotion{Position=screen+new Vector2(20,0)});
+            CaptionPointer(new InputEventMouseButton{ButtonIndex=MouseButton.Left,Pressed=false,Position=screen+new Vector2(20,0)});
+            Check(paper.Caption?.X!=original.X,"caption move");
+            Check(CaptionMode,"caption mode after move");
+            var movedBounds=paper.ContentBounds()!.Value;
+            var movedScreen=Origin+new Vector2(movedBounds.x+movedBounds.width/2,movedBounds.y+movedBounds.height/2)*CanvasScale;
+            CaptionPointer(new InputEventMouseButton{ButtonIndex=MouseButton.Left,Pressed=true,Position=movedScreen});
+            CaptionPointer(new InputEventMouseButton{ButtonIndex=MouseButton.Left,Pressed=false,Position=movedScreen});
+            Check(captionDialog.Visible&&editingText==paper,"tap after move");captionDialog.Hide();
+            History(false);Check(paper.Caption==original,"move undo");
+            OpenCaptionAt(world);Check(deleteCaption.Visible,"edit delete button");
+            DeleteCaption();Check(layers.Count==1,"delete caption");
+            History(false);Check(layers.Count==2,"delete undo");
             EndLog();
             foreach(var file in Directory.GetFiles(LogFolder,"*.jsonl"))
                 Check(!File.ReadAllText(file).Contains("東京"),"text in log");

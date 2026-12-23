@@ -221,7 +221,7 @@ public partial class Main
         if(enableTone.ButtonPressed&&!regionErase.ButtonPressed){
             if(points.Count<3){Result("rejected","short_tone");return;}
             if(diagnostics!=null){
-                diagnostics.Write("tone_v1",0,FormattableString.Invariant($"{selected} {toneShape.Selected} {(int)toneCount.Value} {(int)toneDensity.Value} {fill.Color} {fill.Alpha} {points.Count}"));
+                diagnostics.Write("tone_v2",0,FormattableString.Invariant($"{selected} {toneShape.Selected} {(int)toneCount.Value} {(int)toneDensity.Value} {fill.Color} {fill.Alpha} {points.Count}"));
                 for(int i=0;i<points.Count;i+=64){
                     var block=new byte[Math.Min(64,points.Count-i)*8];
                     for(int j=0;j<block.Length/8;j++){
@@ -232,8 +232,21 @@ public partial class Main
                 }
             }
             var tone=new ScreenTone(paper.Width,paper.Height,(int)toneCount.Value,(int)toneDensity.Value,toneShape.Selected);
-            ReportRegion("tone",paper.RegionPaint(fill,polygon:points,tone:tone));
-        }else ReportRegion("lasso",paper.RegionPaint(fill,regionErase.ButtonPressed,points,border:border));
+            ReportRegion("tone",paper.RegionPaint(fill,polygon:points,tone:tone,nonZero:true));
+        }else {
+            if(diagnostics!=null&&points.Count>=3){
+                diagnostics.Write("lasso_fill_v1",0,FormattableString.Invariant($"{selected} {fill.Color} {fill.Alpha} {regionErase.ButtonPressed} {border.HasValue} {border?.Color??0} {width:R} {points.Count}"));
+                for(int i=0;i<points.Count;i+=64){
+                    var block=new byte[Math.Min(64,points.Count-i)*8];
+                    for(int j=0;j<block.Length/8;j++){
+                        System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(block.AsSpan(j*8),points[i+j].X);
+                        System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(block.AsSpan(j*8+4),points[i+j].Y);
+                    }
+                    diagnostics.Write("lasso_fill_points_v1",0,Convert.ToBase64String(block));
+                }
+            }
+            ReportRegion("lasso",paper.RegionPaint(fill,regionErase.ButtonPressed,points,border:border,nonZero:true));
+        }
     }
     private void TestRegion(){
         try{

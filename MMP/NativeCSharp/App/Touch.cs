@@ -25,6 +25,7 @@ public partial class Main
     private const int Tap=400, Hold=550, Move=12, Double=160, Near=24;
     private void ResetTouches()
     {
+        if(fingerErasing)EndFingerErase(true,"reset");
         EndFingerPicker(default,"reset");CancelTap();rejectedDrags.Clear();touchOps.Clear();penId=-1;guardUntil=0;ignored.Clear();contacts.Clear();origins.Clear();
         active=-1;
         waiting=invalid=gesture=second=false;
@@ -39,7 +40,7 @@ public partial class Main
         saiOptions.Visible=tip==Tip.SaiWater;waterOptions.Visible=tip==Tip.Water;edgeOptions.Visible=tip==Tip.Outline;PollLayerLongPress();
         if(!suspended)diagnostics?.Beat();
         SampleFrame();
-        PollPhoto();
+        PollPhoto();PollImageImport();
         if(!reportedRecovery && diagnostics?.PreviousInterrupted is string prior){
             reportedRecovery=true;
             status.Text="前回の正常終了を確認できません　"+(prior=="unknown"?"":prior[33..]);
@@ -73,6 +74,7 @@ public partial class Main
     }
     private void AbortGesture()
     {
+        if(fingerErasing)EndFingerErase(true,"gesture_interrupted");
         CancelBrushDrag();
         if(warpBaseline!=null||gridIndex>=0){
             if(warpBaseline!=null){
@@ -216,7 +218,11 @@ public partial class Main
             invalid=true;
         }
         origins.Remove(id);if(t.Canceled)invalid=true;
-        if(active==id){Finish(t.Canceled?"os_cancel":"release");active=-1;invalid=true;}
+        if(active==id){
+            if(fingerErasing)EndFingerErase(t.Canceled,t.Canceled?"os_cancel":"release");
+            else Finish(t.Canceled?"os_cancel":"release");
+            active=-1;invalid=true;
+        }
         if(contacts.Count!=0)return;
         if(invalid || gesture || now-down>Tap || (members==1 && first.DistanceTo(t.Position)>Move))
         {
@@ -246,6 +252,9 @@ public partial class Main
             RecordPoint(6,d.Index,d.Position,d.Pressure,d.Tilt,(d.PenInverted?16:0)|(ignored.Contains(d.Index)?32:0)|(PenSignal(d)?64:0));
         if(ignored.Contains(d.Index)){GetViewport().SetInputAsHandled();return;}
         if(!contacts.TryGetValue(d.Index,out var old))return;
+        if(fingerErasing&&active==d.Index&&PenSignal(d)){
+            EndFingerErase(true,"pen_identified");gesture=false;invalid=false;
+        }
         if(pickerId==d.Index){
             contacts[d.Index]=d.Position;GetViewport().SetInputAsHandled();
             PreviewFingerColor(d.Position);return;
@@ -301,6 +310,12 @@ public partial class Main
         {
             if(penId<0 && first.DistanceTo(d.Position)<=Move)return;
             gesture=true;CancelTap("drag");
+            if(penId<0&&!allowFinger.ButtonPressed&&(!palm.ButtonPressed||down>=guardUntil)){
+                if(BeginFingerErase(d.Index,first)){
+                    Stroke(SnapGuide((d.Position-Origin)/CanvasScale),Radius(1),1);
+                    return;
+                }
+            }
             if(bucket || (penId<0 && !allowFinger.ButtonPressed)){
                 if(rejectedDrags.Add(d.Index))Result("rejected",bucket?"bucket_drag":"finger_disabled");
                 return;
@@ -363,3 +378,4 @@ public partial class Main
         status.Text=f.GetError()==Error.Ok?$"{timings.Count}件保存 {path}":"保存失敗";
     }
 }
+

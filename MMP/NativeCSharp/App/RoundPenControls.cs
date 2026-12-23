@@ -11,7 +11,7 @@ public partial class Main
     private readonly SpinBox roundLines=new(){MinValue=0,MaxValue=5,Step=1,Value=0};
     private readonly SpinBox roundSpacing=new(){MinValue=0,MaxValue=500,Step=1,Value=20};
     private readonly VBoxContainer squareOptions=new(),airOptions=new();
-    private readonly SpinBox squareSpacing=new(){MinValue=5,MaxValue=300,Step=1,Value=25};
+    private readonly SpinBox squareSpacing=new(){MinValue=5,MaxValue=300,Step=1,Value=50};
     private readonly CheckBox squareAlpha=new(){Text="筆圧不透明度"};
     private readonly SpinBox airFlow=new(){MinValue=1,MaxValue=100,Step=1,Value=12};
     private readonly SpinBox airSoftness=new(){MinValue=0,MaxValue=100,Step=1,Value=90};

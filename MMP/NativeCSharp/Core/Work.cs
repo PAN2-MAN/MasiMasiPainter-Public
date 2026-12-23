@@ -7,7 +7,7 @@ namespace MasiMasiPainter.Core;
 
 public sealed partial class Paper
 {
-    public static void SaveWork(Stream stream,IReadOnlyList<Paper> layers,int selected)
+    public static void SaveWork(Stream stream,IReadOnlyList<Paper> layers,int selected,string background="")
     {
         using var zip=new GZipStream(stream,CompressionLevel.Fastest,true);
         using var w=new BinaryWriter(zip);
@@ -27,10 +27,12 @@ public sealed partial class Paper
         }
         spacingV19|=rollV20;
         timed|=clockV2||mapped||vectorMapped||spacingV19;
-        bool stack=timed;foreach(var l in layers)stack|=l.StackFilter!=null;
+        bool coloredFrames=false;foreach(var l in layers)coloredFrames|=l.Frame is {OutsideColor: not uint.MaxValue};
+        bool stack=timed||coloredFrames;foreach(var l in layers)stack|=l.StackFilter!=null;
         bool effects=false;foreach(var layer in layers)effects|=layer.HasEffect;
         effects|=stack;frames|=effects;text|=frames;flags|=text;withBodies|=flags;
-        w.Write("MMP");w.Write(rollV20?20:spacingV19?19:vectorMapped?18:mapped?17:clockV2?16:timed?15:stack?14:effects?13:frames?11:text?10:flags?9:withBodies?8:7);w.Write(layers[0].Width);w.Write(layers[0].Height);w.Write(layers.Count);w.Write(selected);
+        if(background.Length>0||System.Linq.Enumerable.Any(layers,l=>l.BlendMode==LayerBlend.SoftLight)){w.Write("MMP");w.Write(22);var bytes=System.Text.Encoding.UTF8.GetBytes(background);w.Write(bytes.Length);w.Write(bytes);}
+        w.Write("MMP");w.Write(coloredFrames?21:rollV20?20:spacingV19?19:vectorMapped?18:mapped?17:clockV2?16:timed?15:stack?14:effects?13:frames?11:text?10:flags?9:withBodies?8:7);w.Write(layers[0].Width);w.Write(layers[0].Height);w.Write(layers.Count);w.Write(selected);
         foreach(var l in layers)
         {
             w.Write(l.IsVector);w.Write(l.Name);w.Write(l.Visible);w.Write(l.Locked);w.Write(l.LayerOpacity);
@@ -44,6 +46,7 @@ public sealed partial class Paper
                 if(l.Frame is {} f){
                     w.Write(f.Columns);w.Write(f.Rows);w.Write(f.Margin);w.Write(f.GapX);w.Write(f.GapY);
                     w.Write(f.Stroke);w.Write(f.White);w.Write(f.Color);w.Write(f.Strip);
+                    if(coloredFrames)w.Write(f.OutsideColor);
                 }
             }
             if(stack)w.Write(l.StackFilter?.Encode()??"");
@@ -93,14 +96,24 @@ public sealed partial class Paper
     }
 
     public static (List<Paper> layers,int selected) LoadWork(Stream stream)=>LoadWork(stream,out _);
-    internal static (List<Paper> layers,int selected) LoadWork(Stream stream,out int version)
+    internal static (List<Paper> layers,int selected) LoadWork(Stream stream,out int version)=>LoadWork(stream,out version,out _);
+    internal static (List<Paper> layers,int selected) LoadWork(Stream stream,out int version,out string background)
     {
         using var zip=new GZipStream(stream,CompressionMode.Decompress,true);
         using var r=new BinaryReader(zip);
         int Count(int max=1000000){int n=r.ReadInt32();return (uint)n<=max?n:throw new InvalidDataException();}
         float Number(float limit=100000){float n=r.ReadSingle();return Math.Abs(n)<=limit?n:throw new InvalidDataException();}
         string magic=r.ReadString();version=r.ReadInt32();
-        if(magic!="MMP" || version<1 || version>20)throw new InvalidDataException("未対応の作品形式");
+        background="";
+        bool wrapped=magic=="MMP"&&version==22;
+        if(wrapped){
+            int n=Count(17*1024*1024);
+            byte[] bytes=r.ReadBytes(n);
+            if(bytes.Length!=n)throw new InvalidDataException();
+            background=System.Text.Encoding.UTF8.GetString(bytes);
+            magic=r.ReadString();version=r.ReadInt32();
+        }
+        if(magic!="MMP" || version<1 || version>21)throw new InvalidDataException("未対応の作品形式");
         int width=r.ReadInt32(),height=version>=7?r.ReadInt32():width;
         if(width<1 || height<1 || width>Limit || height>Limit || version<7 && width!=Size)throw new InvalidDataException("未対応のキャンバスサイズ");
         int count=Count(1024),selected=Count(count-1);
@@ -111,7 +124,7 @@ public sealed partial class Paper
             if(version>=4){
                 l.IsFolder=r.ReadBoolean();l.GroupId=new Guid(r.ReadBytes(16));
                 if(r.ReadBoolean())l.FolderId=new Guid(r.ReadBytes(16));
-                l.BlendMode=(LayerBlend)Count(2);
+                l.BlendMode=(LayerBlend)Count(wrapped?3:2);
                 if(version>=9){l.Clipping=r.ReadBoolean();l.AlphaLock=r.ReadBoolean();if(l.IsFolder&&(l.Clipping||l.AlphaLock)||l.IsVector&&(l.AlphaLock||l.Clipping))throw new InvalidDataException("レイヤー属性が不正です");}
             }
             if(version>=10&&r.ReadBoolean()){
@@ -120,6 +133,7 @@ public sealed partial class Paper
             }
             if(version>=11&&r.ReadBoolean()){
                 var f=new ComicGrid(Count(12),Count(12),Count(4500),Count(1000),Count(1000),Count(100),r.ReadBoolean(),r.ReadUInt32(),r.ReadBoolean());
+                if(version>=21)f=f with{OutsideColor=r.ReadUInt32()|0xff000000};
                 if(l.IsFolder||l.IsVector||l.Caption!=null||f.Columns<1||f.Rows<1||f.Strip&&(f.Columns!=1||f.Rows is <3 or >6))throw new InvalidDataException("コマ設定が不正です");
                 l.Frame=f;
             }
@@ -187,6 +201,7 @@ public sealed partial class Paper
             if(version>=12)result[i]=l.ReadEffect(r,version);
         }
         if(r.ReadInt32()!=0x454e44 || zip.ReadByte()!=-1)throw new InvalidDataException();
+        if(wrapped)version=22;
         return (result,selected);
     }
 

@@ -39,6 +39,7 @@ public partial class Main
             int index=i;
             var b=Put(setRail,new Button{Text=brushSets[i].Name,TooltipText=brushSets[i].Name+"（長押しで編集）",
                 ClipText=true,ToggleMode=true,CustomMinimumSize=new(0,37)});
+            MarkLongPressMenu(b);
             b.AddThemeFontSizeOverride("font_size",10);
             b.SetPressedNoSignal(i==activeSet);
             b.ButtonDown+=()=>{heldSet=b;heldAt=Time.GetTicksMsec();heldPosition=b.GlobalPosition;menuOpened=false;};
@@ -153,3 +154,4 @@ public partial class Main
         return ()=>{brushSets.Clear();brushSets.AddRange(sets);activeSet=active;RenderSets();FilterSets();};
     }
 }
+

@@ -17,7 +17,7 @@ public partial class Main
     private string InputState=>$"flags={InputFlags} strength={(int)holdStrength.Value}";
     private void SetupInputPreferences(){
         fingerHold.AddItem("スポイト");fingerHold.AddItem("何もしない");
-        Put(options["入力"],new Label{Text="指の長押し"});Put(options["入力"],fingerHold);
+        Put(options["設定"],new Label{Text="指の長押し"});Put(options["設定"],fingerHold);
         if(OS.GetCmdlineUserArgs().Length!=0||DisplayServer.GetName()=="headless")return;
         LoadInputPreferences();
         WatchInputPreferences();

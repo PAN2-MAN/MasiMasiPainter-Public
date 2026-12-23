@@ -14,8 +14,8 @@ public partial class Main
                 if(child is Button b&&b.Text==name){b.EmitSignal(Button.SignalName.Pressed);return;}
             throw new Exception(name);
         }
-        Press("四角ブラシ（黒海苔）");spin.Value=37;alpha.Value=67;
-        Press("標準ブラシ");Press("四角ブラシ（黒海苔）");
+        Press("修正ペン");spin.Value=37;alpha.Value=67;
+        Press("標準ブラシ");Press("修正ペン");
         if(spin.Value!=37||alpha.Value!=67)throw new Exception("recall");
         roundOoze.Value=5;roundLines.Value=2;roundAlpha.ButtonPressed=true;edgeInk.Color=Colors.Red;
         SwitchMedia(Tip.GrainAir);airFlow.Value=47;SwitchMedia(Tip.CopicBrush);airFlow.Value=61;

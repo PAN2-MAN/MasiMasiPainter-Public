@@ -15,6 +15,7 @@ public partial class Main
             var center=Pos(2500,2500);
             void Button(Vector2 p,bool down)=>_Input(new InputEventMouseButton{Position=p,ButtonIndex=MouseButton.Left,Pressed=down});
             void Click(){Button(center,true);Button(center,false);}
+            if(all.ButtonPressed)throw new System.Exception("all layers default");
             gap.Select(3);all.ButtonPressed=true;vector.ButtonPressed=false;
             if(full){
                 bucket=true;Click();

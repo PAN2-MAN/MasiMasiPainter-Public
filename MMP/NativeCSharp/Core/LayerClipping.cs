@@ -46,5 +46,13 @@ public sealed partial class Paper
         }
         return result;
     }
-    public static uint SampleStack(IEnumerable<Paper> layers,int x,int y)=>Flatten(RenderStack(new(layers))).At(x,y);
+    public static uint SampleStack(IEnumerable<Paper> layers,int x,int y){
+        var stack=RenderStack(new(layers));
+        // Filters and clipping need the full composition used by Flatten.
+        if(stack.Exists(l=>l.Clipping||l.StackFilter!=null))return Flatten(stack).At(x,y);
+        uint result=0;
+        foreach(var layer in stack)
+            if(layer.LayerOpacity>0)result=Composite(result,layer.At(x,y),layer.LayerOpacity,layer.BlendMode);
+        return result;
+    }
 }

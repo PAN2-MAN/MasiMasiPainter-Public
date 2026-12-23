@@ -24,13 +24,23 @@ public sealed partial class Paper
     internal sealed class DecorStroke(Paper p,float width,Tip kind,DecorSettings s)
     {
         private readonly Dictionary<(int,int),byte[]> cover=new();
+        private struct RainbowSample {
+            public float Body,Outer,BodyDistance,EdgeDistance,BodyAlong,EdgeAlong;
+            public uint BodyColor,EdgeColor;
+        }
+        private readonly Dictionary<(int,int),RainbowSample[]> rainbowSamples=new();
         private (int,int) cached=(-1,-1);
         private byte[] mask=null!;
+        private RainbowSample[] samples=null!;
         private uint[] original=null!,dst=null!;
         private bool dirty;
         private readonly List<InkPoint> bubble=new();
         private readonly uint primary=p.rgb;
         private InkPoint? last;
+        private InkPoint? rainbowInput,rainbowEmitted;
+        private (float X,float Y) rainbowDirection;
+        private readonly float rainbowStep=Math.Max(1,width*.25f);
+        private float rainbowRemaining=Math.Max(1,width*.25f);
         private (float X,float Y) lastTilt;
         private float length;
         private static float Clamp(float v)=>Math.Clamp(v,0,1);
@@ -45,29 +55,99 @@ public sealed partial class Paper
             }
             return Channel(5)|Channel(3)<<8|Channel(1)<<16;
         }
-        private void Write(int x,int y,uint color,int amount,bool fringe=false){
+        private static float Hue(uint c){
+            float r=c&255,g=c>>8&255,b=c>>16&255;
+            float hi=Math.Max(r,Math.Max(g,b)),lo=Math.Min(r,Math.Min(g,b)),d=hi-lo;
+            if(d==0)return 0;
+            float h=hi==r?(g-b)/d:hi==g?2+(b-r)/d:4+(r-g)/d;
+            return (h/6+1)%1;
+        }
+        private static uint MixColor(uint body,uint edge,float weight){
+            uint color=0;
+            for(int shift=0;shift<24;shift+=8){
+                float channel=((body>>shift)&255)*weight+((edge>>shift)&255)*(1-weight);
+                color|=(uint)MathF.Round(channel)<<shift;
+            }
+            return color;
+        }
+        private void Write(int x,int y,uint color,int amount,bool fringe=false,float distance=0,float along=0,float radius=0){
             if(amount<=0||p.before==null||p.Region!=null&&!p.Region[y*p.Width+x])return;
-            amount=p.BrushAlpha(y*p.Width+x,amount);if(amount==0)return;
             var key=(x/Tile,y/Tile);
             int i=y%Tile*Tile+x%Tile;
             if(cached!=key){
                 cached=key;
                 if(!cover.TryGetValue(key,out var coverage))cover[key]=coverage=new byte[Tile*Tile];
                 mask=coverage;dirty=false;
+                if(kind==Tip.Rainbow&&!rainbowSamples.ContainsKey(key)){
+                    var values=new RainbowSample[Tile*Tile];
+                    rainbowSamples[key]=values;
+                }
+                if(kind==Tip.Rainbow)samples=rainbowSamples[key];
                 if(!p.before.TryGetValue(key,out var source)){
                     source=p.Pixels.GetValueOrDefault(key,EmptyTile);p.before[key]=source;
                     p.Pixels[key]=(uint[])source.Clone();
                 }
                 original=source;dst=p.Pixels[key];
             }
-            int priority=kind is Tip.Rainbow or Tip.SoftOutline?fringe?(amount+1)/2:128+amount/2:amount;
-            if(mask[i]>=priority)return;
-            mask[i]=(byte)priority;
+            if(kind==Tip.Rainbow){
+                ref var sample=ref samples[i];
+                float localLimit=Math.Max(1,Math.Min(2*(radius+s.Edge),s.Period*.15f));
+                float body=Clamp(radius+.5f-distance),outer=Clamp(radius+s.Edge+.5f-distance);
+                float score=distance-radius,turns=along/s.Period;
+                // Accumulate the union of the body and the outer footprint.
+                // An outline from another segment cannot erase the body.
+                if(body>0&&(body>sample.Body || body==sample.Body&&
+                    (sample.Body==0||along-sample.BodyAlong>localLimit||score<sample.BodyDistance))){
+                    sample.Body=body;sample.BodyDistance=score;sample.BodyAlong=along;
+                    sample.BodyColor=Rotate(primary,turns);
+                }
+                if(outer>sample.Outer || outer==sample.Outer&&
+                    (sample.Outer==0||along-sample.EdgeAlong>localLimit||score<sample.EdgeDistance)){
+                    sample.Outer=outer;sample.EdgeDistance=score;sample.EdgeAlong=along;
+                    sample.EdgeColor=s.Both?Rotate(s.Sub,Hue(primary)+turns+.5f-Hue(s.Sub)):s.Sub;
+                }
+                float weight=sample.Outer>0?Clamp(sample.Body/sample.Outer):0;
+                color=weight>=1?sample.BodyColor:MixColor(sample.BodyColor,sample.EdgeColor,weight);
+                amount=(int)MathF.Round(p.strokeOpacity*sample.Outer);
+            }else{
+                int priority=kind==Tip.SoftOutline?fringe?(amount+1)/2:128+amount/2:amount;
+                if(mask[i]>=priority)return;
+                mask[i]=(byte)priority;
+            }
+            amount=p.BrushAlpha(y*p.Width+x,amount);if(amount==0)return;
             p.rgb=color&0xffffff;p.opacity=amount;
             dst[i]=!p.AlphaLock&&amount==255?p.rgb|0xff000000:p.Blend(original[i],false);
             if(!dirty){p.Dirty.Add(key);dirty=true;}
         }
         public void Add(float x,float y,float radius,float force,float packedTilt=0){
+            if(kind!=Tip.Rainbow){AddRaw(x,y,radius,force,packedTilt);return;}
+            var next=new InkPoint(x,y,radius,force);
+            if(rainbowInput is not InkPoint previous){
+                rainbowInput=rainbowEmitted=next;AddRaw(x,y,radius,force,packedTilt);return;
+            }
+            float dx=x-previous.X,dy=y-previous.Y,len=MathF.Sqrt(dx*dx+dy*dy);
+            if(len<.0001f){rainbowInput=next;return;}
+            float nx=dx/len,ny=dy/len;
+            // Preserve sharp corners while sampling straight portions by distance.
+            if(nx*rainbowDirection.X+ny*rainbowDirection.Y<.7f&&
+               rainbowDirection!=(0f,0f)&&rainbowEmitted is InkPoint tail&&
+               (tail.X!=previous.X||tail.Y!=previous.Y)){
+                AddRaw(previous.X,previous.Y,previous.Radius,previous.Pressure,packedTilt);
+                rainbowEmitted=previous;rainbowRemaining=rainbowStep;
+            }
+            float traveled=0;
+            while(len-traveled>=rainbowRemaining){
+                traveled+=rainbowRemaining;
+                float t=traveled/len;
+                var q=new InkPoint(previous.X+dx*t,previous.Y+dy*t,
+                    previous.Radius+(radius-previous.Radius)*t,previous.Pressure+(force-previous.Pressure)*t);
+                AddRaw(q.X,q.Y,q.Radius,q.Pressure,packedTilt);
+                rainbowEmitted=q;rainbowRemaining=rainbowStep;
+            }
+            rainbowRemaining-=len-traveled;
+            rainbowInput=next;rainbowDirection=(nx,ny);
+        }
+        private void AddRaw(float x,float y,float radius,float force,float packedTilt){
             dirty=false;
             var b=new InkPoint(x,y,radius,force);
             var a=last??b;
@@ -131,18 +211,19 @@ public sealed partial class Paper
                         float fade=Clamp((r+extra-dist)/Math.Max(1,extra));
                         amount=fade*fade*(3-2*fade);color=s.Sub;
                     }else if(kind==Tip.Rainbow){
-                        float turns=(length+t*len)/s.Period;
-                        if(dist>r&&s.Edge>0){
-                            color=s.Both?Rotate(s.Sub,turns):s.Sub;
-                            amount=Clamp(r+extra+.5f-dist);
-                        }else color=Rotate(primary,turns);
+                        amount=Clamp(r+extra+.5f-dist);
                     }
-                    Write(x,y,color,(int)MathF.Round(p.strokeOpacity*amount),dist>r);
+                    Write(x,y,color,(int)MathF.Round(p.strokeOpacity*amount),dist>r,dist,length+t*len,r);
                 }
             }
             length+=len;
         }
         public void Finish(){
+            if(kind==Tip.Rainbow&&rainbowInput is InkPoint end&&rainbowEmitted is InkPoint emitted&&
+               (end.X!=emitted.X||end.Y!=emitted.Y)){
+                AddRaw(end.X,end.Y,end.Radius,end.Pressure,0);
+                rainbowEmitted=end;
+            }
             if(kind!=Tip.Bubble||bubble.Count<3)return;
             dirty=false;
             Segment(bubble[^1],bubble[0]);

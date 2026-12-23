@@ -11,7 +11,7 @@ public sealed partial class Paper
         if(!move&&(white==f.White||f.Stroke==0||(f.Color&0xffffff)==0xffffff))return -1;
         var seen=new BitArray(Width*Height);
         var rows=new List<(int j,int l,int r)>();
-        bool Match(int i,int j)=>!seen[j*Width+i]&&(!move&&f.White?At(i,j)==uint.MaxValue:At(i,j)>>24<128);
+        bool Match(int i,int j)=>!seen[j*Width+i]&&(!move&&f.White?At(i,j)==f.OutsideColor:At(i,j)>>24<128);
         void Seed(int i,int j){
             if(!Match(i,j))return;
             int l=i,r=i;
@@ -51,7 +51,7 @@ public sealed partial class Paper
         Begin(0,255);
         try{
             if(!move){
-                foreach(var (j,l,r) in rows)for(int k=l;k<=r;k++)Set(k,j,white?uint.MaxValue:0);
+                foreach(var (j,l,r) in rows)for(int k=l;k<=r;k++)Set(k,j,white?f.OutsideColor:0);
                 var next=f with{White=white};
                 before!.Frame=(f,next);Frame=next;
             }else{
@@ -71,8 +71,8 @@ public sealed partial class Paper
                 }
                 foreach(var (j,l,r) in mask)for(int k=l;k<=r;k++){
                     uint old=At(k,j);
-                    if(old>>24>=128)Set(k,j,f.White?uint.MaxValue:0);
-                    else if(seen[j*Width+k]&&f.White)Set(k,j,uint.MaxValue);
+                    if(old>>24>=128)Set(k,j,f.White?f.OutsideColor:0);
+                    else if(seen[j*Width+k]&&f.White)Set(k,j,f.OutsideColor);
                 }
                 foreach(var (j,l,r) in mask)for(int k=l;k<=r;k++){
                     uint old=before!.TryGetValue((k/Tile,j/Tile),out var orig)?orig[j%Tile*Tile+k%Tile]:At(k,j);

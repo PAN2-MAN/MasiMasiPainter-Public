@@ -188,7 +188,7 @@ public sealed partial class Paper
         }
     }
     // Even-odd coverage at pixel centers, independent of hole winding.
-    private void PaintRings(VectorShape s,Action<int,int,int>? spans=null)
+    private void PaintRings(VectorShape s,Action<int,int,int>? spans=null,bool nonZero=false)
     {
         // Rebuild owns fresh pixels. Opaque spans need no per-stroke blending snapshot.
         const int stride=(Limit+Tile-1)/Tile;
@@ -210,20 +210,35 @@ public sealed partial class Paper
             }
         }
         var xs=new List<float>();
+        var crossings=new List<(float x,int winding)>();
         float top=Height,bottom=0;
         foreach(var p in s.Points){top=Math.Min(top,p.Y);bottom=Math.Max(bottom,p.Y);}
         for(int y=Math.Max(0,(int)MathF.Floor(top));y<Height && y<bottom;y++)
         {
-            xs.Clear();int start=0;float scan=y+.5f;
+            xs.Clear();crossings.Clear();int start=0;float scan=y+.5f;
             foreach(int n in s.Rings)
             {
                 var a=s.Points[start+n-1];
                 for(int i=0;i<n;i++)
                 {
                     var b=s.Points[start++];
-                    if((a.Y>scan)!=(b.Y>scan))xs.Add(a.X+(scan-a.Y)*(b.X-a.X)/(b.Y-a.Y));
+                    if((a.Y>scan)!=(b.Y>scan)){
+                        float x=a.X+(scan-a.Y)*(b.X-a.X)/(b.Y-a.Y);
+                        if(nonZero)crossings.Add((x,b.Y>a.Y?1:-1));else xs.Add(x);
+                    }
                     a=b;
                 }
+            }
+            if(nonZero){
+                crossings.Sort((a,b)=>a.x.CompareTo(b.x));
+                int winding=0;float first=0;
+                foreach(var hit in crossings){
+                    int prior=winding;winding+=hit.winding;
+                    if(prior==0&&winding!=0)first=hit.x;
+                    else if(prior!=0&&winding==0)
+                        SpanRow(y,Math.Max(0,(int)MathF.Ceiling(first-.5f)),Math.Min(Width,(int)MathF.Ceiling(hit.x-.5f)));
+                }
+                continue;
             }
             xs.Sort();
             for(int i=1;i<xs.Count;i+=2)
