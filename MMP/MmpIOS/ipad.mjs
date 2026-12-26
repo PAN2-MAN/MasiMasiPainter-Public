@@ -1,12 +1,21 @@
 import {execFileSync} from 'node:child_process'
-import {existsSync,mkdirSync,readFileSync,readdirSync} from 'node:fs'
+import {existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import assert from 'node:assert/strict'
 const env=process.env
+const profiles={
+  'xcode-27':{xcode:'27.2',iosSdk:'27.2',dotnet:'10.0.405',workload:'10.0.405.1',iosPack:'27.2.10029'},
+  'macos-26':{xcode:'26.6',iosSdk:'26.5',dotnet:'10.0.401',workload:'10.0.401',iosPack:'26.5.10318'}
+}
+const profile=profiles[env.MMP_IOS_ENVIRONMENT || 'xcode-27']
+assert.ok(profile,'Unknown iOS environment')
 assert.equal(process.platform,'darwin')
 assert.equal(process.arch,'arm64')
 assert.equal(env.GITHUB_EVENT_NAME,'workflow_dispatch')
 const app=resolve('MMP/NativeCSharp'), photos=resolve('MMP/MmpIOS/prepare-photos.sh')
+// Change the SDK pin only in the disposable Actions checkout.
+if(env.MMP_IOS_ENVIRONMENT==='macos-26')
+  writeFileSync(join(app,'global.json'),JSON.stringify({sdk:{version:profile.dotnet,rollForward:'disable'}},null,2)+'\n')
 const out=join(env.RUNNER_TEMP,'mmp-ios')
 mkdirSync(out)
 process.chdir(app)
@@ -17,19 +26,19 @@ run('sw_vers')
 run('df','-h',out)
 run('sysctl','hw.memsize')
 run('xcodebuild','-version')
-assert.match(get('xcodebuild','-version'),/^Xcode 27\.2\n/)
-assert.equal(get('xcrun','--sdk','iphoneos','--show-sdk-version'),'27.2')
+assert.equal(get('xcodebuild','-version').split('\n')[0],'Xcode '+profile.xcode)
+assert.equal(get('xcrun','--sdk','iphoneos','--show-sdk-version'),profile.iosSdk)
 run('which','dotnet')
 run('dotnet','--info')
-assert.equal(get('dotnet','--version'),'10.0.405')
-run('dotnet','workload','install','ios','--version','10.0.405.1')
+assert.equal(get('dotnet','--version'),profile.dotnet)
+run('dotnet','workload','install','ios','--version',profile.workload)
 run('dotnet','workload','list')
 const set=get('dotnet','workload','--version')
 console.log(set)
-assert.equal(set,'10.0.405.1')
+assert.equal(set,profile.workload)
 const packs=join(env.DOTNET_ROOT,'packs')
-const ios=readdirSync(packs).filter(x=>x.startsWith('Microsoft.iOS.Sdk.net10.0') && existsSync(join(packs,x,'27.2.10029')))
-console.log(ios,'27.2.10029')
+const ios=readdirSync(packs).filter(x=>x.startsWith('Microsoft.iOS.Sdk.net10.0') && existsSync(join(packs,x,profile.iosPack)))
+console.log(ios,profile.iosPack)
 assert.ok(ios.length)
 const repo='godotengine/godot-builds', tag='4.8-stable'
 const release=JSON.parse(readFileSync(join(env.RUNNER_TEMP,'godot-release.json'),'utf8'))
